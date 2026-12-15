@@ -1,0 +1,71 @@
+====================================================================
+  TaskbarFolders（任务栏文件夹）— 轻量级 Windows 任务栏文件夹与全局快捷启动器
+====================================================================
+
+[中文说明]
+
+1. 运行要求
+   - Windows 10 (22H2) / Windows 11（内置 .NET Framework 4.8，64 位）
+   - 无需管理员权限，零注入 explorer.exe，绿色便携运行
+
+2. 快速上手
+   - 双击运行 TaskbarFolders.exe，程序将驻留系统托盘。
+   - 首次启动会自动创建默认根目录 %USERPROFILE%\TaskbarFolders 与配置文件 %APPDATA%\TaskbarFolders\folders.json。
+   - 右键托盘图标选择「新建文件夹」，可将常用软件快捷方式（.lnk / .url / .exe）拖入面板或点击「+ 添加应用」。
+
+3. 核心功能
+   - 全局快捷键总览（默认 Alt + Q，可在设置中自定义）：
+     按下快捷键后在鼠标指针右方弹出全部文件夹总览（边缘空间不足时自动向左侧/上方翻转）；
+     点击任意文件夹进入其应用网格，左上角「← 返回」或 Backspace 可返回总览。
+   - 原生固定到任务栏与自定义图标（两步固定指引）：
+     1) 右键总览中的文件夹或托盘「文件夹管理（改图标/重命名）」->「固定到任务栏...」，
+        支持为每个文件夹自定义图标（.png/.ico/.jpg/.bmp）或恢复默认图标；
+     2) 系统将生成带独立 AppUserModelID 的 .lnk 快捷方式并在资源管理器中选中，
+        右键该快捷方式 ->「显示更多选项」（Win11）->「固定到任务栏」即可混排到原生任务栏任意位置。
+     （也可在设置中按需开启「贴靠任务栏上方悬浮栏」。）
+   - 应用网格与快捷启动：
+     4-6 列自适应、48x48 高清图标、拖拽排序、IShellLinkW 解析 .lnk/.url/.exe、
+     失效快捷方式红标提示、右键「以管理员身份运行」「打开所在位置」「重命名」「从文件夹移除」。
+   - 外观主题与多屏高 DPI：
+     支持 Auto / Light / Dark 主题；Win11 原生亚克力 + 圆角边框，Win10 真圆角抗锯齿阴影；
+     支持异缩放多显示器与全屏防遮挡。
+
+4. 常用快捷键
+   - Alt + Q（可自定义）   在鼠标旁呼出/关闭总文件夹总览
+   - Backspace / ← 返回    从单文件夹视图返回总文件夹总览
+   - ↑ / ↓ / ← / →         在网格中移动选中项
+   - Home / End            跳转到第一个 / 最后一个项目
+   - Enter                 启动当前选中应用
+   - Esc                   关闭弹出面板
+
+5. 默认数据路径
+   - 文件夹根目录：%USERPROFILE%\TaskbarFolders（可在设置中更改）
+   - 配置文件：%APPDATA%\TaskbarFolders\folders.json
+   - 固定快捷方式目录：%APPDATA%\TaskbarFolders\PinnedShortcuts\
+   - 运行日志：%LOCALAPPDATA%\TaskbarFolders\logs\taskbarfolders-yyyyMMdd.log
+
+--------------------------------------------------------------------
+
+[English Quick Guide]
+
+1. Requirements
+   - Windows 10 (22H2) / Windows 11 with built-in .NET Framework 4.8 (x64)
+   - No administrator privileges required, zero explorer.exe injection, portable & lightweight
+
+2. Quick Start
+   - Run TaskbarFolders.exe; the app stays quietly in the system tray.
+   - Creates %USERPROFILE%\TaskbarFolders and %APPDATA%\TaskbarFolders\folders.json automatically on first launch.
+   - Right-click the tray icon -> "新建文件夹" (New Folder), then drag .lnk / .url / .exe shortcuts into the popup or click "+ 添加应用" (Add App).
+
+3. Key Features
+   - Customizable Global Hotkey Root Overview (default: Alt + Q):
+     Opens the top-level folder overview to the right of the cursor, automatically flipping left/up near screen edges; click any folder to drill into its app grid and click top-left "← 返回" (or press Backspace) to return.
+   - Native Taskbar Pinning & Custom Folder Icons (2-Step Workflow):
+     Assign custom icons (.png/.ico/.jpg/.bmp) per folder; click "固定到任务栏..." to generate an AppUserModelID-isolated .lnk shortcut in %APPDATA%\TaskbarFolders\PinnedShortcuts\ and select it in File Explorer -> right-click -> Pin to taskbar. (Optional floating taskbar dock bar is also available in Settings.)
+   - Singleton High-DPI App Grid, IShellLinkW / .url / .exe launcher, Auto/Light/Dark themes (Win11 acrylic + Win10 crisp rounded corners), multi-monitor / mixed-DPI clamping, and fullscreen auto-hide.
+
+4. Default Data Paths
+   - Root folder: %USERPROFILE%\TaskbarFolders
+   - Config: %APPDATA%\TaskbarFolders\folders.json
+   - Pinned shortcuts: %APPDATA%\TaskbarFolders\PinnedShortcuts\
+   - Logs: %LOCALAPPDATA%\TaskbarFolders\logs\taskbarfolders-yyyyMMdd.log

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <ProjectGuid>{A1B2C3D4-1111-4A01-9001-000000000002}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>TaskbarFolders.Shell</RootNamespace>
+    <AssemblyName>TaskbarFolders.Shell</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FrameworkPathOverride Condition="!Exists('$(MSBuildExtensionsPath)\..\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8')">$(windir)\Microsoft.NET\Framework64\v4.0.30319</FrameworkPathOverride>
+    <FileAlignment>512</FileAlignment>
+    <Prefer32Bit>false</Prefer32Bit>
+    <WarningLevel>4</WarningLevel>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|x64' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>..\..\build\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|x64' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>..\..\build\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="WindowsBase" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TaskbarFolders.Data\TaskbarFolders.Data.csproj">
+      <Project>{A1B2C3D4-1111-4A01-9001-000000000001}</Project>
+      <Name>TaskbarFolders.Data</Name>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Host\ITaskbarUiHost.cs" />
+    <Compile Include="Host\ShellMessageWindow.cs" />
+    <Compile Include="Host\TaskbarButtonBarHost.cs" />
+    <Compile Include="Host\TaskbarHostSkeleton.cs" />
+    <Compile Include="Interop\DesktopSuppressionDetector.cs" />
+    <Compile Include="Interop\HotkeyDisplayFormatter.cs" />
+    <Compile Include="Interop\NativeMethods.cs" />
+    <Compile Include="Interop\TaskbarGeometryHelper.cs" />
+    <Compile Include="Models\FolderAnchorInfo.cs" />
+    <Compile Include="Models\FolderButtonClickedEventArgs.cs" />
+    <Compile Include="Models\FolderFilesDroppedEventArgs.cs" />
+    <Compile Include="Models\OpenFolderRequestEventArgs.cs" />
+    <Compile Include="Models\TaskbarEdge.cs" />
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Rendering\FolderIconLoader.cs" />
+    <Compile Include="Theme\ThemeManager.cs" />
+    <Compile Include="Theme\ThemePalette.cs" />
+    <Compile Include="Theme\WindowBackdropHelper.cs" />
+    <Compile Include="UI\FolderNameDialog.cs" />
+    <Compile Include="UI\RenameFolderDialog.cs" />
+    <Compile Include="UI\SettingsWindow.cs" />
+    <Compile Include="UI\TaskbarButtonBarWindow.cs" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
