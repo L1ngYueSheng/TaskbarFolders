@@ -51,6 +51,7 @@ namespace TaskbarFolders.Panel.UI
         private readonly List<AppShortcutItem> _items = new List<AppShortcutItem>();
         private readonly List<ResolvedShortcut> _resolvedItems = new List<ResolvedShortcut>();
         private readonly List<FolderSnapshot> _allFolders = new List<FolderSnapshot>();
+        private readonly List<FolderSnapshot> _subFolders = new List<FolderSnapshot>();
         private readonly List<Border> _tileBorders = new List<Border>();
 
         private FolderSnapshot _currentFolder;
@@ -97,6 +98,7 @@ namespace TaskbarFolders.Panel.UI
         public event EventHandler<ItemsReorderedEventArgs> ItemsReorderedRequested;
         public event EventHandler CreateFolderRequested;
         public event EventHandler<FolderSnapshot> OverviewFolderSelected;
+        public event EventHandler<FolderSnapshot> SubFolderSelected;
         public event EventHandler BackToRootOverviewRequested;
         public event EventHandler<FolderSnapshot> OverviewRenameFolderRequested;
         public event EventHandler<FolderSnapshot> OverviewChangeIconRequested;
@@ -389,6 +391,11 @@ namespace TaskbarFolders.Panel.UI
             get { return _headerBorder.Visibility == Visibility.Visible && _backButton.Visibility == Visibility.Visible; }
         }
 
+        public string HeaderTitleForTest
+        {
+            get { return _headerTitleText != null ? (_headerTitleText.Text ?? string.Empty) : string.Empty; }
+        }
+
         public bool SimulateOverviewFolderClickForTest(int index)
         {
             if (!_isRootOverviewMode || index < 0 || index >= _allFolders.Count)
@@ -396,6 +403,16 @@ namespace TaskbarFolders.Panel.UI
                 return false;
             }
             RaiseOverviewFolderSelected(_allFolders[index]);
+            return true;
+        }
+
+        public bool SimulateSubFolderClickForTest(int subFolderIndex)
+        {
+            if (_isRootOverviewMode || subFolderIndex < 0 || subFolderIndex >= _subFolders.Count)
+            {
+                return false;
+            }
+            RaiseSubFolderSelected(_subFolders[subFolderIndex]);
             return true;
         }
 
@@ -697,18 +714,27 @@ namespace TaskbarFolders.Panel.UI
 
         public void UpdateFolderContent(FolderSnapshot folder)
         {
+            string existingTitle = (_headerTitleText != null && !string.IsNullOrEmpty(_headerTitleText.Text))
+                ? _headerTitleText.Text
+                : (folder != null ? folder.FolderName : string.Empty);
+            UpdateFolderContent(folder, _canNavigateBackToRoot, existingTitle);
+        }
+
+        public void UpdateFolderContent(FolderSnapshot folder, bool showBackButton, string headerTitle)
+        {
             if (!IsVisible || folder == null)
             {
                 return;
             }
 
             _isRootOverviewMode = false;
+            _canNavigateBackToRoot = showBackButton;
             _currentFolder = folder;
             if (!_isCursorAnchored)
             {
                 _currentGeometry = TaskbarGeometryHelper.QueryTaskbarGeometry();
             }
-            ConfigureHeaderAndFooter(false, _canNavigateBackToRoot, folder.FolderName);
+            ConfigureHeaderAndFooter(false, showBackButton, headerTitle ?? folder.FolderName);
             ApplyThemeColors();
             PopulateItems(folder);
             UpdateLayout();
@@ -779,6 +805,11 @@ namespace TaskbarFolders.Panel.UI
 
         public void ShowDrilledDownFolder(FolderSnapshot folder)
         {
+            ShowNestedFolder(folder, true, folder != null ? folder.FolderName : string.Empty);
+        }
+
+        public void ShowNestedFolder(FolderSnapshot folder, bool showBackButton, string headerTitle)
+        {
             if (folder == null)
             {
                 return;
@@ -796,20 +827,27 @@ namespace TaskbarFolders.Panel.UI
                 CancelActiveAnimations();
 
                 bool wasVisible = IsVisible;
-                _isCursorAnchored = true;
-                if (_cursorMonitorInfo == null)
+                if (_isCursorAnchored)
                 {
-                    _cursorMonitorInfo = TaskbarGeometryHelper.QueryMonitorInfoForPointPx(_cursorAnchorPx);
+                    if (_cursorMonitorInfo == null)
+                    {
+                        _cursorMonitorInfo = TaskbarGeometryHelper.QueryMonitorInfoForPointPx(_cursorAnchorPx);
+                    }
+                    _currentAnchor = null;
                 }
+                else if (_currentGeometry == null)
+                {
+                    _currentGeometry = TaskbarGeometryHelper.QueryTaskbarGeometry();
+                }
+
                 _isRootOverviewMode = false;
-                _canNavigateBackToRoot = true;
+                _canNavigateBackToRoot = showBackButton;
                 _currentFolder = folder;
-                _currentAnchor = null;
                 _currentDpiScaleX = ResolveTargetDpiX();
                 _currentDpiScaleY = ResolveTargetDpiY();
                 ApplyDpiRenderingOptions(_currentDpiScaleX);
 
-                ConfigureHeaderAndFooter(false, true, folder.FolderName);
+                ConfigureHeaderAndFooter(false, showBackButton, headerTitle ?? folder.FolderName);
                 ApplyThemeColors();
                 PopulateItems(folder);
 
@@ -1123,6 +1161,7 @@ namespace TaskbarFolders.Panel.UI
             _items.Clear();
             _resolvedItems.Clear();
             _allFolders.Clear();
+            _subFolders.Clear();
             _tileBorders.Clear();
             _itemsGrid.Children.Clear();
             _pressedIndex = -1;
@@ -1193,8 +1232,7 @@ namespace TaskbarFolders.Panel.UI
             tile.Background = Brushes.Transparent;
             tile.BorderBrush = Brushes.Transparent;
             tile.Cursor = Cursors.Hand;
-            int itemCount = folder.Items != null ? folder.Items.Count : 0;
-            tile.ToolTip = string.Format("{0}（{1} 个应用）", folder.FolderName, itemCount);
+            tile.ToolTip = FormatFolderTooltip(folder);
 
             StackPanel sp = new StackPanel();
             sp.Orientation = Orientation.Vertical;
@@ -1270,6 +1308,7 @@ namespace TaskbarFolders.Panel.UI
         {
             _items.Clear();
             _resolvedItems.Clear();
+            _subFolders.Clear();
             _tileBorders.Clear();
             _itemsGrid.Children.Clear();
             _pressedIndex = -1;
@@ -1277,6 +1316,17 @@ namespace TaskbarFolders.Panel.UI
             _isDraggingTile = false;
             _dragSourceFileName = null;
             _emptyTextBlock.Text = "空文件夹，将应用快捷方式拖入此文件夹";
+
+            if (folder.SubFolders != null)
+            {
+                for (int i = 0; i < folder.SubFolders.Count; i++)
+                {
+                    if (folder.SubFolders[i] != null)
+                    {
+                        _subFolders.Add(folder.SubFolders[i]);
+                    }
+                }
+            }
 
             if (folder.Items != null)
             {
@@ -1291,7 +1341,8 @@ namespace TaskbarFolders.Panel.UI
 
             UpdateMaxHeight();
 
-            if (_items.Count == 0)
+            int totalCount = _subFolders.Count + _items.Count;
+            if (totalCount == 0)
             {
                 _currentColumns = 4;
                 _selectedIndex = -1;
@@ -1310,23 +1361,157 @@ namespace TaskbarFolders.Panel.UI
                 ? (workRectPx.Width / dpiX)
                 : SystemParameters.WorkArea.Width;
 
-            _currentColumns = PanelPositionCalculator.CalculateAdaptiveColumns(_items.Count, workW);
+            _currentColumns = PanelPositionCalculator.CalculateAdaptiveColumns(totalCount, workW);
             _itemsGrid.Columns = _currentColumns;
-            _itemsGrid.Rows = (int)Math.Ceiling(_items.Count / (double)_currentColumns);
+            _itemsGrid.Rows = (int)Math.Ceiling(totalCount / (double)_currentColumns);
             double tileOuterW = PanelPositionCalculator.TileWidthDip + (PanelPositionCalculator.TileMarginDip * 2.0);
             _itemsGrid.Width = _currentColumns * tileOuterW;
+
+            _folderIconLoader.ClearCache();
+            int tileIndex = 0;
+            for (int i = 0; i < _subFolders.Count; i++)
+            {
+                Border tile = BuildSubFolderTile(_subFolders[i], tileIndex);
+                _tileBorders.Add(tile);
+                _itemsGrid.Children.Add(tile);
+                tileIndex++;
+            }
 
             for (int i = 0; i < _items.Count; i++)
             {
                 ResolvedShortcut resolved = ResolveShortcut(_items[i].FullPath);
                 _resolvedItems.Add(resolved);
-                Border tile = BuildItemTile(_items[i], resolved, i);
+                Border tile = BuildItemTile(_items[i], resolved, tileIndex, i);
                 _tileBorders.Add(tile);
                 _itemsGrid.Children.Add(tile);
+                tileIndex++;
             }
 
             _selectedIndex = 0;
             RefreshAllTileVisuals();
+        }
+
+        private static string FormatFolderTooltip(FolderSnapshot folder)
+        {
+            if (folder == null)
+            {
+                return string.Empty;
+            }
+            int subCount = folder.SubFolders != null ? folder.SubFolders.Count : 0;
+            int itemCount = folder.Items != null ? folder.Items.Count : 0;
+            if (subCount > 0 && itemCount > 0)
+            {
+                return string.Format("{0}（{1} 个子文件夹，{2} 个应用）", folder.FolderName, subCount, itemCount);
+            }
+            if (subCount > 0)
+            {
+                return string.Format("{0}（{1} 个子文件夹）", folder.FolderName, subCount);
+            }
+            return string.Format("{0}（{1} 个应用）", folder.FolderName, itemCount);
+        }
+
+        private Border BuildSubFolderTile(FolderSnapshot subFolder, int tileIndex)
+        {
+            Border tile = new Border();
+            tile.Width = PanelPositionCalculator.TileWidthDip;
+            tile.Height = PanelPositionCalculator.TileHeightDip;
+            tile.Margin = new Thickness(PanelPositionCalculator.TileMarginDip);
+            tile.CornerRadius = new CornerRadius(8);
+            tile.BorderThickness = new Thickness(1);
+            tile.Padding = new Thickness(4, 6, 4, 4);
+            tile.Background = Brushes.Transparent;
+            tile.BorderBrush = Brushes.Transparent;
+            tile.Cursor = Cursors.Hand;
+            tile.ToolTip = FormatFolderTooltip(subFolder);
+
+            StackPanel sp = new StackPanel();
+            sp.Orientation = Orientation.Vertical;
+            sp.HorizontalAlignment = HorizontalAlignment.Center;
+            sp.VerticalAlignment = VerticalAlignment.Center;
+
+            Image iconImg = new Image();
+            iconImg.Width = IconSizeDip;
+            iconImg.Height = IconSizeDip;
+            iconImg.Stretch = Stretch.Uniform;
+            iconImg.HorizontalAlignment = HorizontalAlignment.Center;
+            RenderOptions.SetBitmapScalingMode(iconImg, BitmapScalingMode.HighQuality);
+            iconImg.Source = _folderIconLoader.LoadFolderIcon(subFolder.IconPath);
+
+            TextBlock label = new TextBlock();
+            label.Text = subFolder.FolderName;
+            label.FontSize = 12;
+            label.TextWrapping = TextWrapping.NoWrap;
+            label.TextTrimming = TextTrimming.CharacterEllipsis;
+            label.TextAlignment = TextAlignment.Center;
+            label.HorizontalAlignment = HorizontalAlignment.Center;
+            label.MaxWidth = PanelPositionCalculator.TileWidthDip - 10.0;
+            label.Margin = new Thickness(0, 6, 0, 0);
+            label.Foreground = _palette != null
+                ? _palette.TextPrimary
+                : new SolidColorBrush(Color.FromRgb(236, 240, 246));
+
+            sp.Children.Add(iconImg);
+            sp.Children.Add(label);
+            tile.Child = sp;
+
+            ContextMenu menu = new ContextMenu();
+            menu.Opened += delegate { _isContextMenuOpen = true; };
+            menu.Closed += delegate { _isContextMenuOpen = false; };
+            MenuItem openSubItem = new MenuItem { Header = "打开" };
+            openSubItem.Click += delegate
+            {
+                _isContextMenuOpen = false;
+                RaiseSubFolderSelected(subFolder);
+            };
+            MenuItem openDirItem = new MenuItem { Header = "打开所在文件夹" };
+            openDirItem.Click += delegate
+            {
+                RaiseOverviewFolderAction(OverviewOpenFolderRequested, subFolder);
+            };
+            menu.Items.Add(openSubItem);
+            menu.Items.Add(openDirItem);
+            tile.ContextMenu = menu;
+
+            tile.MouseEnter += delegate
+            {
+                _hoveredIndex = tileIndex;
+                UpdateTileVisual(tileIndex);
+            };
+            tile.MouseLeave += delegate
+            {
+                if (_hoveredIndex == tileIndex)
+                {
+                    _hoveredIndex = -1;
+                }
+                if (_pressedIndex == tileIndex)
+                {
+                    _pressedIndex = -1;
+                }
+                UpdateTileVisual(tileIndex);
+            };
+            tile.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                _pressedIndex = tileIndex;
+                SetSelectedIndex(tileIndex);
+                e.Handled = true;
+            };
+            tile.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
+            {
+                bool shouldOpen = (_pressedIndex == tileIndex);
+                _pressedIndex = -1;
+                UpdateTileVisual(tileIndex);
+                if (shouldOpen)
+                {
+                    RaiseSubFolderSelected(subFolder);
+                }
+                e.Handled = true;
+            };
+            tile.MouseRightButtonUp += delegate
+            {
+                SetSelectedIndex(tileIndex);
+            };
+
+            return tile;
         }
 
         private ResolvedShortcut ResolveShortcut(string fullPath)
@@ -1338,7 +1523,7 @@ namespace TaskbarFolders.Panel.UI
             return ShortcutResolver.Resolve(fullPath);
         }
 
-        private Border BuildItemTile(AppShortcutItem item, ResolvedShortcut resolved, int index)
+        private Border BuildItemTile(AppShortcutItem item, ResolvedShortcut resolved, int tileIndex, int appIndex)
         {
             bool isBroken = resolved != null && resolved.IsBroken;
 
@@ -1420,28 +1605,28 @@ namespace TaskbarFolders.Panel.UI
 
             tile.MouseEnter += delegate
             {
-                _hoveredIndex = index;
-                UpdateTileVisual(index);
+                _hoveredIndex = tileIndex;
+                UpdateTileVisual(tileIndex);
             };
             tile.MouseLeave += delegate
             {
-                if (_hoveredIndex == index)
+                if (_hoveredIndex == tileIndex)
                 {
                     _hoveredIndex = -1;
                 }
-                if (_pressedIndex == index)
+                if (_pressedIndex == tileIndex)
                 {
                     _pressedIndex = -1;
                 }
-                UpdateTileVisual(index);
+                UpdateTileVisual(tileIndex);
             };
             tile.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
             {
                 _dragStartPoint = e.GetPosition(this);
                 _dragSourceFileName = item.FileName;
                 _isDraggingTile = false;
-                _pressedIndex = index;
-                SetSelectedIndex(index);
+                _pressedIndex = tileIndex;
+                SetSelectedIndex(tileIndex);
                 e.Handled = true;
             };
             tile.MouseMove += delegate(object sender, MouseEventArgs e)
@@ -1462,7 +1647,7 @@ namespace TaskbarFolders.Panel.UI
                 {
                     _pressedIndex = -1;
                     _isDraggingTile = true;
-                    UpdateTileVisual(index);
+                    UpdateTileVisual(tileIndex);
                     try
                     {
                         DataObject data = new DataObject(ItemReorderDragFormat, item.FileName);
@@ -1477,19 +1662,19 @@ namespace TaskbarFolders.Panel.UI
             };
             tile.MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e)
             {
-                bool shouldLaunch = (!_isDraggingTile && _pressedIndex == index);
+                bool shouldLaunch = (!_isDraggingTile && _pressedIndex == tileIndex);
                 _pressedIndex = -1;
                 _dragSourceFileName = null;
-                UpdateTileVisual(index);
+                UpdateTileVisual(tileIndex);
                 e.Handled = true;
-                if (shouldLaunch && index >= 0 && index < _items.Count)
+                if (shouldLaunch && appIndex >= 0 && appIndex < _items.Count)
                 {
-                    LaunchItemAndHide(_items[index]);
+                    LaunchItemAndHide(_items[appIndex]);
                 }
             };
             tile.MouseRightButtonUp += delegate
             {
-                SetSelectedIndex(index);
+                SetSelectedIndex(tileIndex);
             };
 
             tile.DragOver += delegate(object sender, DragEventArgs e)
@@ -1512,18 +1697,18 @@ namespace TaskbarFolders.Panel.UI
             };
             tile.DragLeave += delegate
             {
-                UpdateTileVisual(index);
+                UpdateTileVisual(tileIndex);
                 ApplyBorderColorOnly();
             };
             tile.Drop += delegate(object sender, DragEventArgs e)
             {
-                UpdateTileVisual(index);
+                UpdateTileVisual(tileIndex);
                 ApplyBorderColorOnly();
 
                 if (e.Data != null && e.Data.GetDataPresent(ItemReorderDragFormat))
                 {
                     string srcFile = e.Data.GetData(ItemReorderDragFormat) as string;
-                    PerformItemReorder(srcFile, index);
+                    PerformItemReorder(srcFile, appIndex);
                     e.Handled = true;
                 }
                 else if (e.Data != null && e.Data.GetDataPresent(DataFormats.FileDrop))
@@ -1766,7 +1951,7 @@ namespace TaskbarFolders.Panel.UI
             if (panelW <= 1.0)
             {
                 double tileOuterW = PanelPositionCalculator.TileWidthDip + (PanelPositionCalculator.TileMarginDip * 2.0);
-                panelW = _items.Count > 0
+                panelW = (_subFolders.Count + _items.Count) > 0
                     ? (_currentColumns * tileOuterW + (PanelPositionCalculator.PanelPaddingDip * 2.0) + 14.0)
                     : 280.0;
             }
@@ -1949,7 +2134,7 @@ namespace TaskbarFolders.Panel.UI
                 return true;
             }
 
-            int itemCount = _isRootOverviewMode ? _allFolders.Count : _items.Count;
+            int itemCount = _isRootOverviewMode ? _allFolders.Count : (_subFolders.Count + _items.Count);
             if (itemCount == 0)
             {
                 return false;
@@ -1962,9 +2147,13 @@ namespace TaskbarFolders.Panel.UI
                 {
                     RaiseOverviewFolderSelected(_allFolders[idx]);
                 }
+                else if (idx < _subFolders.Count)
+                {
+                    RaiseSubFolderSelected(_subFolders[idx]);
+                }
                 else
                 {
-                    LaunchItemAndHide(_items[idx]);
+                    LaunchItemAndHide(_items[idx - _subFolders.Count]);
                 }
                 return true;
             }
@@ -2403,6 +2592,15 @@ namespace TaskbarFolders.Panel.UI
         private void RaiseOverviewFolderSelected(FolderSnapshot folder)
         {
             EventHandler<FolderSnapshot> handler = OverviewFolderSelected;
+            if (handler != null && folder != null)
+            {
+                handler(this, folder);
+            }
+        }
+
+        private void RaiseSubFolderSelected(FolderSnapshot folder)
+        {
+            EventHandler<FolderSnapshot> handler = SubFolderSelected;
             if (handler != null && folder != null)
             {
                 handler(this, folder);

@@ -372,6 +372,146 @@ namespace TaskbarFolders.HotkeyOverview.Tests
                                     rcB.Left, rcB.Top, posB.X, posB.Y));
                         }
                     });
+
+                    RunTest("6. Multi-level nested subfolders: overview & taskbar drill-down, breadcrumb Back, launch & item add", delegate
+                    {
+                        string nestedBase = Path.Combine(testBase, "NestedTest");
+                        string nestedRoot = Path.Combine(nestedBase, "Root");
+                        string nestedCfg = Path.Combine(nestedBase, "Config", "folders.json");
+                        Directory.CreateDirectory(nestedRoot);
+                        Directory.CreateDirectory(Path.GetDirectoryName(nestedCfg));
+
+                        string toolsDir = Path.Combine(nestedRoot, "工具");
+                        string adobeDir = Path.Combine(toolsDir, "Adobe");
+                        string pluginDir = Path.Combine(adobeDir, "插件");
+                        string modelDir = Path.Combine(toolsDir, "建模");
+                        Directory.CreateDirectory(pluginDir);
+                        Directory.CreateDirectory(modelDir);
+
+                        File.WriteAllText(Path.Combine(adobeDir, "PS.url"), "[InternetShortcut]\r\nURL=https://example.com/ps\r\n");
+                        File.WriteAllText(Path.Combine(pluginDir, "Filter.url"), "[InternetShortcut]\r\nURL=https://example.com/filter\r\n");
+                        File.WriteAllText(Path.Combine(modelDir, "Blender.url"), "[InternetShortcut]\r\nURL=https://example.com/blender\r\n");
+
+                        string extDir = Path.Combine(nestedBase, "External");
+                        Directory.CreateDirectory(extDir);
+                        string extraUrl = Path.Combine(extDir, "Illustrator.url");
+                        File.WriteAllText(extraUrl, "[InternetShortcut]\r\nURL=https://example.com/ai\r\n");
+
+                        using (FolderCatalogService nestedCatalog = new FolderCatalogService(nestedCfg, nestedRoot))
+                        {
+                            nestedCatalog.Initialize();
+                            AppItemManagementService itemMgr = new AppItemManagementService(nestedCatalog);
+                            IList<FolderSnapshot> topFolders = nestedCatalog.GetFolders();
+                            Assert(topFolders.Count == 1 && topFolders[0].FolderName == "工具", "Expected 1 top folder '工具'.");
+                            Assert(topFolders[0].SubFolders.Count == 2, "Expected 2 subfolders under '工具'.");
+                            Assert(topFolders[0].SubFolders[0].FolderName == "Adobe" && topFolders[0].SubFolders[0].SubFolders.Count == 1,
+                                "Expected Adobe -> 插件 3-level nesting.");
+
+                            RecordingLauncher launcher = new RecordingLauncher();
+                            using (FolderPanelHost panelHost = new FolderPanelHost(launcher))
+                            {
+                                MonitorDisplayInfo monInfo = new MonitorDisplayInfo
+                                {
+                                    MonitorRectPx = new Rect(0, 0, 1920, 1080),
+                                    WorkAreaRectPx = new Rect(0, 0, 1920, 1040),
+                                    DpiScaleX = 1.0,
+                                    DpiScaleY = 1.0
+                                };
+
+                                // A) Cursor-anchored Alt+Q multi-level drill-down & Back navigation
+                                panelHost.ToggleRootOverviewAtCursor(topFolders, new Point(400, 350), monInfo);
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                FolderPopupWindow popup = panelHost.PopupWindowForTest;
+                                Assert(panelHost.IsRootOverviewVisible, "Expected root overview.");
+
+                                Assert(popup.SimulateOverviewFolderClickForTest(0), "Click 工具 failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(!popup.IsEmptyMessageVisible, "工具 folder containing subfolders must not appear empty.");
+                                Assert(popup.RenderedItemCount == 2, "Expected 2 subfolder tiles inside 工具.");
+                                Assert(popup.IsBackButtonVisibleForTest && popup.HeaderTitleForTest == "工具",
+                                    "Expected header '工具' with back button.");
+
+                                // Drill into Adobe (level 2)
+                                Assert(popup.SimulateSubFolderClickForTest(0), "Click Adobe failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.HeaderTitleForTest == "工具 / Adobe", "Expected breadcrumb '工具 / Adobe', got " + popup.HeaderTitleForTest);
+                                Assert(popup.RenderedItemCount == 2, "Expected 1 subfolder (插件) + 1 app (PS) inside Adobe.");
+
+                                // Drill into 插件 (level 3)
+                                Assert(popup.SimulateSubFolderClickForTest(0), "Click 插件 failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.HeaderTitleForTest == "工具 / Adobe / 插件", "Expected breadcrumb '工具 / Adobe / 插件'.");
+                                Assert(popup.RenderedItemCount == 1, "Expected Filter.url inside 插件.");
+
+                                // Step-by-step Back: Backspace -> Adobe -> Back button -> 工具 -> Back button -> Root Overview
+                                Assert(popup.SimulateKeyDownForTest(Key.Back), "Backspace from level 3 failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.HeaderTitleForTest == "工具 / Adobe", "Backspace should return to '工具 / Adobe'.");
+
+                                Assert(popup.SimulateBackButtonClickForTest(), "Back button from level 2 failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.HeaderTitleForTest == "工具", "Back button should return to '工具'.");
+
+                                Assert(popup.SimulateBackButtonClickForTest(), "Back button from level 1 failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(panelHost.IsRootOverviewVisible, "Back from level 1 should return to root overview.");
+                                panelHost.Hide();
+                                PumpDispatcher(wpfApp.Dispatcher);
+
+                                // B) Taskbar-anchored open of 工具 -> Adobe -> Back button visibility & app add/launch
+                                TaskbarGeometry simGeo = new TaskbarGeometry
+                                {
+                                    Edge = TaskbarEdge.Bottom,
+                                    MonitorRectPx = monInfo.MonitorRectPx,
+                                    WorkAreaRectPx = monInfo.WorkAreaRectPx,
+                                    TaskbarRectPx = new Rect(0, 1040, 1920, 40),
+                                    MonitorDpiScaleX = 1.0,
+                                    MonitorDpiScaleY = 1.0
+                                };
+                                FolderAnchorInfo anchor = new FolderAnchorInfo
+                                {
+                                    FolderId = topFolders[0].Id,
+                                    FolderName = topFolders[0].FolderName,
+                                    ButtonScreenBoundsPx = new Rect(300, 1040, 40, 40),
+                                    ButtonBoundsDip = new Rect(300, 1040, 40, 40),
+                                    TaskbarBoundsPx = simGeo.TaskbarRectPx,
+                                    MonitorBoundsPx = simGeo.MonitorRectPx,
+                                    MonitorWorkAreaPx = simGeo.WorkAreaRectPx,
+                                    TaskbarEdge = TaskbarEdge.Bottom,
+                                    DpiScaleX = 1.0,
+                                    DpiScaleY = 1.0
+                                };
+
+                                panelHost.ToggleFolder(topFolders[0], anchor);
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(!popup.IsBackButtonVisibleForTest, "Top-level taskbar folder should hide Back button.");
+                                Assert(popup.SimulateSubFolderClickForTest(0), "Taskbar folder -> Adobe drill-down failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.IsBackButtonVisibleForTest, "Nested subfolder under taskbar folder must show Back button.");
+                                Assert(popup.HeaderTitleForTest == "工具 / Adobe", "Taskbar nested breadcrumb mismatch.");
+
+                                // Add app into nested subfolder Adobe
+                                ItemOperationResult addRes = itemMgr.AddShortcutFiles(panelHost.ActiveFolderId, new string[] { extraUrl });
+                                Assert(addRes.Success, "AddShortcutFiles to nested subfolder failed: " + addRes.ErrorMessage);
+                                Assert(File.Exists(Path.Combine(adobeDir, "Illustrator.url")), "Added file missing in nested folder.");
+                                panelHost.UpdateAllFolders(nestedCatalog.GetFolders());
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.RenderedItemCount == 3, "Expected 1 subfolder + 2 apps in Adobe after live add.");
+
+                                // Enter on first item (subfolder 0 = 插件) drills down; Enter on app launches
+                                Assert(popup.SimulateBackButtonClickForTest(), "Back button should return from Adobe to 工具 in taskbar mode.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(!popup.IsBackButtonVisibleForTest, "Returning to top-level taskbar folder should hide Back button again.");
+
+                                Assert(popup.SimulateSubFolderClickForTest(1), "Click 建模 failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(popup.SimulateKeyDownForTest(Key.Enter), "Enter on Blender.url failed.");
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Assert(launcher.Launched.Count == 1 && launcher.Launched[0].EndsWith("Blender.url", StringComparison.OrdinalIgnoreCase),
+                                    "Launching item from nested subfolder failed.");
+                            }
+                        }
+                    });
                 }
 
                 Console.WriteLine("ALL_HOTKEY_OVERVIEW_TESTS_PASSED");

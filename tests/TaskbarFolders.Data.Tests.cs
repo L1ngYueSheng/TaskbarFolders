@@ -129,7 +129,7 @@ namespace TaskbarFolders.Data.Tests
                     }
                 });
 
-                RunTest("5. Second-level subdirectories and their contents are strictly ignored", delegate
+                RunTest("5. Second-level subdirectories expose SubFolders without polluting top-level folders or parent Items", delegate
                 {
                     using (FolderCatalogService svc = new FolderCatalogService(configPath, rootDir))
                     {
@@ -140,11 +140,17 @@ namespace TaskbarFolders.Data.Tests
                         File.WriteAllText(Path.Combine(subDir, "nested.exe"), "nested");
 
                         Thread.Sleep(350);
-                        svc.RefreshNow("VerifyNestedIgnored");
+                        svc.RefreshNow("VerifyNestedSubFolders");
 
                         IList<FolderSnapshot> folders = svc.GetFolders();
                         Assert(folders.Count == 1, "Second-level subdirectory became a top-level folder.");
                         Assert(folders[0].Items.Count == 3, "Nested shortcuts leaked into parent folder items.");
+                        Assert(folders[0].SubFolders != null && folders[0].SubFolders.Count == 1,
+                            "Expected 1 child subfolder under 办公.");
+                        Assert(folders[0].SubFolders[0].FolderName == "子目录",
+                            "Child subfolder name mismatch.");
+                        Assert(folders[0].SubFolders[0].Items != null && folders[0].SubFolders[0].Items.Count == 2,
+                            "Expected 2 shortcut items inside child subfolder.");
                     }
                 });
 

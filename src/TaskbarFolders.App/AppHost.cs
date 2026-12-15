@@ -527,14 +527,10 @@ namespace TaskbarFolders.App
             if (string.IsNullOrEmpty(folderId))
             {
                 string parentDir = Path.GetDirectoryName(item.FullPath);
-                IList<FolderSnapshot> folders = _catalogService.GetFolders();
-                for (int i = 0; i < folders.Count; i++)
+                FolderSnapshot matchedFolder = FolderSnapshot.FindByFullPathRecursive(_catalogService.GetFolders(), parentDir);
+                if (matchedFolder != null)
                 {
-                    if (string.Equals(folders[i].FullPath, parentDir, StringComparison.OrdinalIgnoreCase))
-                    {
-                        folderId = folders[i].Id;
-                        break;
-                    }
+                    folderId = matchedFolder.Id;
                 }
             }
 

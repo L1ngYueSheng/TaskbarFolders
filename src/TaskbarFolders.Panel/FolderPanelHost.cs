@@ -27,6 +27,8 @@ namespace TaskbarFolders.Panel
         private FolderPopupWindow _popupWindow;
 
         private string _activeFolderId;
+        private FolderSnapshot _currentTopLevelFolder;
+        private readonly List<string> _navigationStack = new List<string>();
         private bool _isPanelVisible;
         private bool _isRootOverviewVisible;
         private bool _isCursorFlowActive;
@@ -121,6 +123,9 @@ namespace TaskbarFolders.Panel
 
             EnsurePopupWindow();
 
+            _navigationStack.Clear();
+            _navigationStack.Add(folder.Id);
+            _currentTopLevelFolder = folder;
             _activeFolderId = folder.Id;
             _isPanelVisible = true;
             _isRootOverviewVisible = false;
@@ -150,6 +155,8 @@ namespace TaskbarFolders.Panel
             _lastCursorMonitorInfo = monitorInfo ?? TaskbarGeometryHelper.QueryMonitorInfoForPointPx(cursorPx);
 
             EnsurePopupWindow();
+            _navigationStack.Clear();
+            _currentTopLevelFolder = null;
             _activeFolderId = null;
             _isPanelVisible = true;
             _isRootOverviewVisible = true;
@@ -179,25 +186,43 @@ namespace TaskbarFolders.Panel
                 return;
             }
 
-            if (!string.IsNullOrEmpty(_activeFolderId))
+            FolderSnapshot match = null;
+            while (_navigationStack.Count > 0)
             {
-                FolderSnapshot match = FindCachedFolderById(_activeFolderId);
+                string targetId = _navigationStack[_navigationStack.Count - 1];
+                match = FolderSnapshot.FindByIdRecursive(_cachedAllFolders, targetId);
                 if (match != null)
                 {
-                    _iconLoader.ClearCache();
-                    _popupWindow.UpdateFolderContent(match);
+                    break;
                 }
-                else if (_isCursorFlowActive)
-                {
-                    _activeFolderId = null;
-                    _isRootOverviewVisible = true;
-                    _popupWindow.ShowRootOverview(_cachedAllFolders, _lastCursorPx, _lastCursorMonitorInfo);
-                    RaiseVisibilityChanged();
-                }
-                else
-                {
-                    Hide();
-                }
+                _navigationStack.RemoveAt(_navigationStack.Count - 1);
+            }
+
+            if (match == null && !string.IsNullOrEmpty(_activeFolderId))
+            {
+                match = FolderSnapshot.FindByIdRecursive(_cachedAllFolders, _activeFolderId);
+            }
+
+            if (match != null)
+            {
+                _activeFolderId = match.Id;
+                _iconLoader.ClearCache();
+                bool showBack = _isCursorFlowActive || _navigationStack.Count > 1;
+                _popupWindow.UpdateFolderContent(match, showBack, BuildBreadcrumbTitle(match.FolderName));
+                return;
+            }
+
+            if (_isCursorFlowActive)
+            {
+                _navigationStack.Clear();
+                _activeFolderId = null;
+                _isRootOverviewVisible = true;
+                _popupWindow.ShowRootOverview(_cachedAllFolders, _lastCursorPx, _lastCursorMonitorInfo);
+                RaiseVisibilityChanged();
+            }
+            else
+            {
+                Hide();
             }
         }
 
@@ -210,13 +235,16 @@ namespace TaskbarFolders.Panel
             if (string.Equals(_activeFolderId, folder.Id, StringComparison.OrdinalIgnoreCase))
             {
                 _iconLoader.ClearCache();
-                _popupWindow.UpdateFolderContent(folder);
+                bool showBack = _isCursorFlowActive || _navigationStack.Count > 1;
+                _popupWindow.UpdateFolderContent(folder, showBack, BuildBreadcrumbTitle(folder.FolderName));
             }
         }
 
         public void Hide()
         {
             bool wasVisible = _isPanelVisible;
+            _navigationStack.Clear();
+            _currentTopLevelFolder = null;
             _isPanelVisible = false;
             _isRootOverviewVisible = false;
             _isCursorFlowActive = false;
@@ -239,6 +267,8 @@ namespace TaskbarFolders.Panel
             if (_isSuppressed)
             {
                 bool wasVisible = _isPanelVisible;
+                _navigationStack.Clear();
+                _currentTopLevelFolder = null;
                 _isPanelVisible = false;
                 _isRootOverviewVisible = false;
                 _isCursorFlowActive = false;
@@ -317,6 +347,7 @@ namespace TaskbarFolders.Panel
                 _popupWindow.ItemsReorderedRequested += OnPopupItemsReorderedRequested;
                 _popupWindow.CreateFolderRequested += OnPopupCreateFolderRequested;
                 _popupWindow.OverviewFolderSelected += OnPopupOverviewFolderSelected;
+                _popupWindow.SubFolderSelected += OnPopupSubFolderSelected;
                 _popupWindow.BackToRootOverviewRequested += OnPopupBackToRootOverviewRequested;
                 _popupWindow.OverviewRenameFolderRequested += OnPopupOverviewRenameFolderRequested;
                 _popupWindow.OverviewChangeIconRequested += OnPopupOverviewChangeIconRequested;
@@ -345,6 +376,8 @@ namespace TaskbarFolders.Panel
                 return;
             }
 
+            _navigationStack.Clear();
+            _currentTopLevelFolder = null;
             _isPanelVisible = false;
             _isRootOverviewVisible = false;
             _isCursorFlowActive = false;
@@ -375,6 +408,8 @@ namespace TaskbarFolders.Panel
                 return;
             }
 
+            _navigationStack.Clear();
+            _currentTopLevelFolder = null;
             _isPanelVisible = false;
             _isRootOverviewVisible = false;
             _isCursorFlowActive = false;
@@ -478,6 +513,8 @@ namespace TaskbarFolders.Panel
                 _lastDeactivatedUtc = DateTime.UtcNow;
             }
 
+            _navigationStack.Clear();
+            _currentTopLevelFolder = null;
             _isPanelVisible = false;
             _isRootOverviewVisible = false;
             _isCursorFlowActive = false;
@@ -547,11 +584,34 @@ namespace TaskbarFolders.Panel
             {
                 return;
             }
+            _navigationStack.Clear();
+            _navigationStack.Add(folder.Id);
+            _currentTopLevelFolder = folder;
             _activeFolderId = folder.Id;
             _isPanelVisible = true;
             _isRootOverviewVisible = false;
             _isCursorFlowActive = true;
-            _popupWindow.ShowDrilledDownFolder(folder);
+            _popupWindow.ShowNestedFolder(folder, true, folder.FolderName);
+            RaiseVisibilityChanged();
+        }
+
+        private void OnPopupSubFolderSelected(object sender, FolderSnapshot subFolder)
+        {
+            if (_disposed || subFolder == null || _popupWindow == null)
+            {
+                return;
+            }
+            if (_navigationStack.Count == 0 && !string.IsNullOrEmpty(_activeFolderId))
+            {
+                _navigationStack.Add(_activeFolderId);
+            }
+            _navigationStack.Add(subFolder.Id);
+            _activeFolderId = subFolder.Id;
+            _isPanelVisible = true;
+            _isRootOverviewVisible = false;
+
+            bool showBack = _isCursorFlowActive || _navigationStack.Count > 1;
+            _popupWindow.ShowNestedFolder(subFolder, showBack, BuildBreadcrumbTitle(subFolder.FolderName));
             RaiseVisibilityChanged();
         }
 
@@ -561,12 +621,80 @@ namespace TaskbarFolders.Panel
             {
                 return;
             }
+
+            if (_navigationStack.Count > 1)
+            {
+                _navigationStack.RemoveAt(_navigationStack.Count - 1);
+                string parentId = _navigationStack[_navigationStack.Count - 1];
+                FolderSnapshot parentFolder = FindFolderInCacheOrCurrent(parentId);
+                if (parentFolder != null)
+                {
+                    _activeFolderId = parentFolder.Id;
+                    _isPanelVisible = true;
+                    _isRootOverviewVisible = false;
+                    bool showBack = _isCursorFlowActive || _navigationStack.Count > 1;
+                    _popupWindow.ShowNestedFolder(parentFolder, showBack, BuildBreadcrumbTitle(parentFolder.FolderName));
+                    RaiseVisibilityChanged();
+                    return;
+                }
+            }
+
+            _navigationStack.Clear();
+            if (!_isCursorFlowActive)
+            {
+                return;
+            }
+            _currentTopLevelFolder = null;
             _activeFolderId = null;
             _isPanelVisible = true;
             _isRootOverviewVisible = true;
             _isCursorFlowActive = true;
             _popupWindow.ShowRootOverview(_cachedAllFolders, _lastCursorPx, _lastCursorMonitorInfo);
             RaiseVisibilityChanged();
+        }
+
+        private string BuildBreadcrumbTitle(string fallbackName)
+        {
+            if (_navigationStack.Count == 0)
+            {
+                return fallbackName ?? string.Empty;
+            }
+
+            List<string> parts = new List<string>(_navigationStack.Count);
+            for (int i = 0; i < _navigationStack.Count; i++)
+            {
+                FolderSnapshot found = FindFolderInCacheOrCurrent(_navigationStack[i]);
+                if (found != null && !string.IsNullOrEmpty(found.FolderName))
+                {
+                    parts.Add(found.FolderName);
+                }
+            }
+            if (parts.Count == 0)
+            {
+                return fallbackName ?? string.Empty;
+            }
+            return string.Join(" / ", parts.ToArray());
+        }
+
+        private FolderSnapshot FindFolderInCacheOrCurrent(string folderId)
+        {
+            FolderSnapshot match = FolderSnapshot.FindByIdRecursive(_cachedAllFolders, folderId);
+            if (match != null)
+            {
+                return match;
+            }
+            if (_currentTopLevelFolder != null)
+            {
+                if (string.Equals(_currentTopLevelFolder.Id, folderId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _currentTopLevelFolder;
+                }
+                if (_currentTopLevelFolder.SubFolders != null)
+                {
+                    return FolderSnapshot.FindByIdRecursive(_currentTopLevelFolder.SubFolders, folderId);
+                }
+            }
+            return null;
         }
 
         private void CacheAllFolders(IList<FolderSnapshot> folders)
@@ -582,18 +710,6 @@ namespace TaskbarFolders.Panel
                     }
                 }
             }
-        }
-
-        private FolderSnapshot FindCachedFolderById(string folderId)
-        {
-            for (int i = 0; i < _cachedAllFolders.Count; i++)
-            {
-                if (string.Equals(_cachedAllFolders[i].Id, folderId, StringComparison.OrdinalIgnoreCase))
-                {
-                    return _cachedAllFolders[i];
-                }
-            }
-            return null;
         }
 
         private void ReportError(string message)
@@ -626,6 +742,8 @@ namespace TaskbarFolders.Panel
                 return;
             }
             _disposed = true;
+            _navigationStack.Clear();
+            _currentTopLevelFolder = null;
             _isPanelVisible = false;
             _isRootOverviewVisible = false;
             _isCursorFlowActive = false;
@@ -643,6 +761,7 @@ namespace TaskbarFolders.Panel
                 _popupWindow.ItemsReorderedRequested -= OnPopupItemsReorderedRequested;
                 _popupWindow.CreateFolderRequested -= OnPopupCreateFolderRequested;
                 _popupWindow.OverviewFolderSelected -= OnPopupOverviewFolderSelected;
+                _popupWindow.SubFolderSelected -= OnPopupSubFolderSelected;
                 _popupWindow.BackToRootOverviewRequested -= OnPopupBackToRootOverviewRequested;
                 _popupWindow.OverviewRenameFolderRequested -= OnPopupOverviewRenameFolderRequested;
                 _popupWindow.OverviewChangeIconRequested -= OnPopupOverviewChangeIconRequested;

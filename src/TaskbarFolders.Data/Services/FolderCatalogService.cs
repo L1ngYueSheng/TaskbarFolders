@@ -18,6 +18,7 @@ namespace TaskbarFolders.Data.Services
     public sealed class FolderCatalogService : IDisposable
     {
         private const int DebounceDelayMs = 150;
+        private const int MaxSubFolderDepth = 8;
 
         private readonly object _syncLock = new object();
         private readonly FoldersConfigStore _store;
@@ -905,7 +906,71 @@ namespace TaskbarFolders.Data.Services
                 snap.Order = cfg.Order;
                 snap.ItemsOrder = cfg.ItemsOrder != null ? new List<string>(cfg.ItemsOrder) : new List<string>();
                 snap.Items = ScanFolderItems(fullPath, cfg.ItemsOrder);
+                snap.SubFolders = ScanSubFolders(fullPath, cfg.Id, 1);
                 result.Add(snap);
+            }
+
+            return result;
+        }
+
+        private static IList<FolderSnapshot> ScanSubFolders(string parentPath, string parentId, int depth)
+        {
+            List<FolderSnapshot> result = new List<FolderSnapshot>();
+            if (depth > MaxSubFolderDepth || string.IsNullOrEmpty(parentPath) || !Directory.Exists(parentPath))
+            {
+                return result;
+            }
+
+            try
+            {
+                string[] dirs = Directory.GetDirectories(parentPath, "*", SearchOption.TopDirectoryOnly);
+                Array.Sort(dirs, delegate(string a, string b)
+                {
+                    return string.Compare(Path.GetFileName(a), Path.GetFileName(b), StringComparison.OrdinalIgnoreCase);
+                });
+
+                int order = 0;
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    string dirPath = dirs[i];
+                    string dirName = Path.GetFileName(dirPath);
+                    if (string.IsNullOrEmpty(dirName))
+                    {
+                        continue;
+                    }
+
+                    try
+                    {
+                        FileAttributes attrs = File.GetAttributes(dirPath);
+                        if ((attrs & FileAttributes.ReparsePoint) != 0)
+                        {
+                            continue;
+                        }
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    string subId = string.IsNullOrEmpty(parentId)
+                        ? dirName
+                        : (parentId + "\\" + dirName);
+
+                    FolderSnapshot sub = new FolderSnapshot();
+                    sub.Id = subId;
+                    sub.FolderName = dirName;
+                    sub.FullPath = dirPath;
+                    sub.IconPath = null;
+                    sub.Order = order++;
+                    sub.ItemsOrder = new List<string>();
+                    sub.Items = ScanFolderItems(dirPath, null);
+                    sub.SubFolders = ScanSubFolders(dirPath, subId, depth + 1);
+                    result.Add(sub);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Failed to scan nested subfolders in '" + parentPath + "': " + ex.Message);
             }
 
             return result;
@@ -917,7 +982,6 @@ namespace TaskbarFolders.Data.Services
 
             try
             {
-                // TopDirectoryOnly ensures second-level subdirectories are completely ignored.
                 string[] files = Directory.GetFiles(folderPath, "*", SearchOption.TopDirectoryOnly);
                 for (int i = 0; i < files.Length; i++)
                 {
@@ -1052,14 +1116,14 @@ namespace TaskbarFolders.Data.Services
         private void OnWatcherFileEvent(object sender, FileSystemEventArgs e)
         {
             string[] parts = GetRelativeParts(e.FullPath);
-            if (parts.Length == 0 || parts.Length >= 3)
+            if (parts.Length == 0 || parts.Length > MaxSubFolderDepth + 2)
             {
                 return;
             }
 
             if (parts.Length == 1)
             {
-                // Ignore directory mtime 'Changed' notifications caused by nested subdirectories.
+                // Ignore directory mtime 'Changed' notifications caused by nested items/subdirectories.
                 if (e.ChangeType == WatcherChangeTypes.Changed)
                 {
                     return;
@@ -1068,10 +1132,17 @@ namespace TaskbarFolders.Data.Services
                 return;
             }
 
-            // Depth 2: only react to supported shortcut extensions (.lnk, .url, .exe).
-            if (AppShortcutItem.IsSupportedShortcutFile(parts[1]))
+            string leaf = parts[parts.Length - 1];
+            if (AppShortcutItem.IsSupportedShortcutFile(leaf))
             {
                 ScheduleDebounce("Item" + e.ChangeType);
+                return;
+            }
+
+            if ((e.ChangeType == WatcherChangeTypes.Created && Directory.Exists(e.FullPath)) ||
+                e.ChangeType == WatcherChangeTypes.Deleted)
+            {
+                ScheduleDebounce("SubFolder" + e.ChangeType);
             }
         }
 
@@ -1115,14 +1186,18 @@ namespace TaskbarFolders.Data.Services
                 return;
             }
 
-            bool oldSupported = oldParts.Length == 2 && AppShortcutItem.IsSupportedShortcutFile(oldParts[1]);
-            bool newSupported = newParts.Length == 2 && AppShortcutItem.IsSupportedShortcutFile(newParts[1]);
-            if (!oldSupported && !newSupported)
+            string oldLeaf = oldParts.Length > 0 ? oldParts[oldParts.Length - 1] : string.Empty;
+            string newLeaf = newParts.Length > 0 ? newParts[newParts.Length - 1] : string.Empty;
+            bool oldSupported = oldParts.Length >= 2 && AppShortcutItem.IsSupportedShortcutFile(oldLeaf);
+            bool newSupported = newParts.Length >= 2 && AppShortcutItem.IsSupportedShortcutFile(newLeaf);
+            bool dirRenamed = (oldParts.Length >= 2 || newParts.Length >= 2) && Directory.Exists(e.FullPath);
+            if (!oldSupported && !newSupported && !dirRenamed)
             {
                 return;
             }
 
             if (oldParts.Length == 2 && newParts.Length == 2 &&
+                (oldSupported || newSupported) &&
                 string.Equals(oldParts[0], newParts[0], StringComparison.OrdinalIgnoreCase))
             {
                 lock (_syncLock)
@@ -1155,7 +1230,7 @@ namespace TaskbarFolders.Data.Services
                 }
             }
 
-            ScheduleDebounce("ItemRenamed");
+            ScheduleDebounce(dirRenamed ? "SubFolderRenamed" : "ItemRenamed");
         }
 
         private void OnWatcherError(object sender, ErrorEventArgs e)
@@ -1311,59 +1386,89 @@ namespace TaskbarFolders.Data.Services
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < snapshots.Count; i++)
             {
-                FolderSnapshot f = snapshots[i];
-                sb.Append(f.Id ?? string.Empty).Append('|')
-                  .Append(f.FolderName ?? string.Empty).Append('|')
-                  .Append(f.IconPath ?? string.Empty).Append('|')
-                  .Append(f.Order.ToString(CultureInfo.InvariantCulture)).Append('|');
-                if (f.Items != null)
-                {
-                    for (int j = 0; j < f.Items.Count; j++)
-                    {
-                        AppShortcutItem item = f.Items[j];
-                        sb.Append(item.FileName ?? string.Empty).Append(':')
-                          .Append(item.DisplayName ?? string.Empty).Append(':')
-                          .Append(item.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)).Append(';');
-                    }
-                }
-                sb.AppendLine();
+                AppendFolderFingerprint(sb, snapshots[i], 0);
             }
             return sb.ToString();
         }
 
+        private static void AppendFolderFingerprint(StringBuilder sb, FolderSnapshot f, int depth)
+        {
+            if (f == null || depth > MaxSubFolderDepth)
+            {
+                return;
+            }
+
+            sb.Append(depth.ToString(CultureInfo.InvariantCulture)).Append(':')
+              .Append(f.Id ?? string.Empty).Append('|')
+              .Append(f.FolderName ?? string.Empty).Append('|')
+              .Append(f.IconPath ?? string.Empty).Append('|')
+              .Append(f.Order.ToString(CultureInfo.InvariantCulture)).Append('|');
+            if (f.Items != null)
+            {
+                for (int j = 0; j < f.Items.Count; j++)
+                {
+                    AppShortcutItem item = f.Items[j];
+                    sb.Append(item.FileName ?? string.Empty).Append(':')
+                      .Append(item.DisplayName ?? string.Empty).Append(':')
+                      .Append(item.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture)).Append(';');
+                }
+            }
+            sb.AppendLine();
+
+            if (f.SubFolders != null)
+            {
+                for (int k = 0; k < f.SubFolders.Count; k++)
+                {
+                    AppendFolderFingerprint(sb, f.SubFolders[k], depth + 1);
+                }
+            }
+        }
+
         private static IList<FolderSnapshot> CloneSnapshots(IList<FolderSnapshot> source)
         {
-            List<FolderSnapshot> copy = new List<FolderSnapshot>(source.Count);
+            List<FolderSnapshot> copy = new List<FolderSnapshot>(source != null ? source.Count : 0);
+            if (source == null)
+            {
+                return copy;
+            }
             for (int i = 0; i < source.Count; i++)
             {
-                FolderSnapshot s = source[i];
-                FolderSnapshot snap = new FolderSnapshot();
-                snap.Id = s.Id;
-                snap.FolderName = s.FolderName;
-                snap.FullPath = s.FullPath;
-                snap.IconPath = s.IconPath;
-                snap.Order = s.Order;
-                snap.ItemsOrder = s.ItemsOrder != null ? new List<string>(s.ItemsOrder) : new List<string>();
-
-                List<AppShortcutItem> itemsCopy = new List<AppShortcutItem>(s.Items != null ? s.Items.Count : 0);
-                if (s.Items != null)
+                if (source[i] != null)
                 {
-                    for (int j = 0; j < s.Items.Count; j++)
-                    {
-                        AppShortcutItem srcItem = s.Items[j];
-                        AppShortcutItem itemCopy = new AppShortcutItem();
-                        itemCopy.FileName = srcItem.FileName;
-                        itemCopy.DisplayName = srcItem.DisplayName;
-                        itemCopy.FullPath = srcItem.FullPath;
-                        itemCopy.Extension = srcItem.Extension;
-                        itemCopy.LastWriteTimeUtc = srcItem.LastWriteTimeUtc;
-                        itemsCopy.Add(itemCopy);
-                    }
+                    copy.Add(CloneSingleSnapshot(source[i]));
                 }
-                snap.Items = itemsCopy;
-                copy.Add(snap);
             }
             return copy;
+        }
+
+        private static FolderSnapshot CloneSingleSnapshot(FolderSnapshot s)
+        {
+            FolderSnapshot snap = new FolderSnapshot();
+            snap.Id = s.Id;
+            snap.FolderName = s.FolderName;
+            snap.FullPath = s.FullPath;
+            snap.IconPath = s.IconPath;
+            snap.Order = s.Order;
+            snap.ItemsOrder = s.ItemsOrder != null ? new List<string>(s.ItemsOrder) : new List<string>();
+
+            List<AppShortcutItem> itemsCopy = new List<AppShortcutItem>(s.Items != null ? s.Items.Count : 0);
+            if (s.Items != null)
+            {
+                for (int j = 0; j < s.Items.Count; j++)
+                {
+                    AppShortcutItem srcItem = s.Items[j];
+                    AppShortcutItem itemCopy = new AppShortcutItem();
+                    itemCopy.FileName = srcItem.FileName;
+                    itemCopy.DisplayName = srcItem.DisplayName;
+                    itemCopy.FullPath = srcItem.FullPath;
+                    itemCopy.Extension = srcItem.Extension;
+                    itemCopy.LastWriteTimeUtc = srcItem.LastWriteTimeUtc;
+                    itemsCopy.Add(itemCopy);
+                }
+            }
+            snap.Items = itemsCopy;
+            snap.SubFolders = CloneSnapshots(s.SubFolders);
+            return snap;
         }
 
         private void RaiseCatalogChanged(IList<FolderSnapshot> snapshots, string reason)

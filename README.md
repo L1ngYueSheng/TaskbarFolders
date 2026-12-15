@@ -77,9 +77,9 @@ powershell -ExecutionPolicy Bypass -File .\Uninstall.ps1
    - 支持跟随系统深浅色或手动切换（`Auto` / `Light` / `Dark`）。
    - Windows 11（Build ≥ 22000）采用原生 DWM `DWMWA_WINDOW_CORNER_PREFERENCE` 真圆角与亚克力背景；Windows 10 采用纯正 WPF 抗锯齿圆角与无裁切柔光阴影，彻底杜绝「伪圆框」矩形黑边伪影。支持 ≤ 150ms 开关动画（可关闭）。
 
-6. **多屏高 DPI、全屏防遮挡与实时同步**
+6. **多屏高 DPI、全屏防遮挡与多级子文件夹实时同步**
    - 基于 `GetDpiForMonitor` 物理像素精准计算（支持异缩放双屏与负坐标副屏），响应 `WM_DPICHANGED`、分辨率与工作区变更；全屏游戏/视频、演示模式或自动隐藏任务栏贴边收起时自动隐藏并阻止误弹窗。
-   - `FileSystemWatcher` 150ms 防抖实时同步根目录下一级子目录及应用变动（严格忽略二级及以上子目录）；支持更换根目录与当前用户级开机自启（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）。
+   - **支持多级嵌套子文件夹**：一级文件夹内的子目录（最多 8 层）自动显示为可点击进入的文件夹图标，标题栏展示层级面包屑并支持 `← 返回` / `Backspace` 逐级退回上一级。`FileSystemWatcher` 150ms 防抖实时同步多级子目录与其中的快捷方式变动；支持更换根目录与当前用户级开机自启（`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`）。
 
 ---
 
@@ -165,7 +165,7 @@ TaskbarFolders/
 ### 已知限制
 
 1. **零侵入设计**：不注入 `explorer.exe`，不通过 `SHAppBarMessage(ABM_NEW)` 挤压桌面工作区，也不直接改写系统任务栏锁定数据库；固定到原生任务栏需用户在资源管理器中完成一次右键「固定到任务栏」系统确认。
-2. **目录层级限制**：严格只把根目录下的**一级子目录**映射为文件夹，一级目录内仅识别 `.lnk`、`.url`、`.exe`，二级及更深层级目录与其它类型文件均忽略。
+2. **目录层级支持**：根目录下的一级子目录支持独立固定到任务栏或排序定制；内部嵌套的多级子文件夹（最多 8 层）支持逐级点击进入与返回，每个目录内均识别 `.lnk`、`.url`、`.exe`。
 3. **纯本地离线工具**：不包含联网请求、云同步或自动更新。
 4. **权限边界**：全程运行在普通用户权限下；仅当用户主动右键应用选择 `以管理员身份运行` 时由 Windows `runas` 触发 UAC 提权提示。
 
@@ -252,10 +252,10 @@ powershell -ExecutionPolicy Bypass -File .\Uninstall.ps1
    - Follows Windows theme automatically or overrides with `Light` / `Dark`.
    - Uses native DWM acrylic + `DWMWA_WINDOW_CORNER_PREFERENCE` on Windows 11 (Build ≥ 22000), and crisp anti-aliased WPF `CornerRadius` with unclipped soft drop shadow on Windows 10 (no blurred rectangular corner artifacts). Optional ≤ 150ms open/close animations.
 
-6. **Multi-Monitor, Mixed-DPI & Real-Time Sync**
+6. **Multi-Monitor, Mixed-DPI, Nested Subfolders & Real-Time Sync**
    - Supports mixed-DPI monitors and negative-coordinate secondary displays; responds to `WM_DPICHANGED`, display settings, and work-area changes.
    - Automatically suppresses/hides when fullscreen apps/games, presentation mode, or auto-hide taskbars are active.
-   - Real-time 150ms debounced `FileSystemWatcher` sync on first-level directories only (deeper nested subfolders are intentionally ignored).
+   - **Multi-Level Nested Subfolders**: Supports nested child folders (up to 8 levels deep) with breadcrumb headers, step-by-step `← 返回` / `Backspace` navigation, and real-time 150ms debounced `FileSystemWatcher` synchronization.
 
 ---
 

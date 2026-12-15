@@ -210,7 +210,10 @@ namespace TaskbarFolders.Data.Services
                     File.Move(oldPath, newPath);
                 }
 
-                _catalog.RenameItemOrderEntry(folderId, oldFileName, newFileName);
+                if (!_catalog.RenameItemOrderEntry(folderId, oldFileName, newFileName))
+                {
+                    _catalog.RefreshNow("ItemRenamed");
+                }
                 AppLogger.Info(string.Format("Renamed shortcut '{0}' -> '{1}' in folder '{2}'.", oldFileName, newFileName, folder.FolderName));
                 return ItemOperationResult.Ok(1, newFileName);
             }
@@ -248,7 +251,10 @@ namespace TaskbarFolders.Data.Services
                     File.Delete(itemFull);
                 }
 
-                _catalog.RemoveItemOrderEntry(folderId, fileName);
+                if (!_catalog.RemoveItemOrderEntry(folderId, fileName))
+                {
+                    _catalog.RefreshNow("ItemRemoved");
+                }
                 AppLogger.Info(string.Format("Removed shortcut '{0}' from folder '{1}'.", fileName, folder.FolderName));
                 return ItemOperationResult.Ok(1, fileName);
             }
@@ -261,19 +267,7 @@ namespace TaskbarFolders.Data.Services
 
         private FolderSnapshot FindFolderById(string folderId)
         {
-            if (string.IsNullOrEmpty(folderId))
-            {
-                return null;
-            }
-            IList<FolderSnapshot> folders = _catalog.GetFolders();
-            for (int i = 0; i < folders.Count; i++)
-            {
-                if (string.Equals(folders[i].Id, folderId, StringComparison.OrdinalIgnoreCase))
-                {
-                    return folders[i];
-                }
-            }
-            return null;
+            return FolderSnapshot.FindByIdRecursive(_catalog.GetFolders(), folderId);
         }
 
         private static string GetUniqueDestinationPath(string folderPath, string baseName, string ext)
