@@ -15,6 +15,7 @@ using TaskbarFolders.Panel.Layout;
 using TaskbarFolders.Panel.UI;
 using TaskbarFolders.Shell.Host;
 using TaskbarFolders.Shell.Interop;
+using TaskbarFolders.Shell.Models;
 using TaskbarFolders.Shell.Theme;
 using TaskbarFolders.Shell.UI;
 
@@ -247,6 +248,128 @@ namespace TaskbarFolders.HotkeyOverview.Tests
                             Assert(saved.HotkeyModifiers == (NativeMethods.MOD_CONTROL | NativeMethods.MOD_SHIFT),
                                 "HotkeyModifiers did not persist.");
                             Assert(saved.HotkeyVirtualKey == 0x4B, "HotkeyVirtualKey did not persist.");
+                        }
+                    });
+
+                    RunTest("4. Outside click dismisses opened folder/overview popup while inside clicks & modal ops stay open", delegate
+                    {
+                        RecordingLauncher launcher = new RecordingLauncher();
+                        using (FolderPanelHost panelHost = new FolderPanelHost(launcher))
+                        {
+                            MonitorDisplayInfo monInfo = new MonitorDisplayInfo
+                            {
+                                MonitorRectPx = new Rect(0, 0, 1920, 1080),
+                                WorkAreaRectPx = new Rect(0, 0, 1920, 1040),
+                                DpiScaleX = 1.0,
+                                DpiScaleY = 1.0
+                            };
+
+                            // Test single pinned-style folder popup
+                            TaskbarGeometry simGeo = new TaskbarGeometry();
+                            simGeo.Edge = TaskbarEdge.Bottom;
+                            simGeo.MonitorRectPx = monInfo.MonitorRectPx;
+                            simGeo.WorkAreaRectPx = monInfo.WorkAreaRectPx;
+                            simGeo.TaskbarRectPx = new Rect(0, 1040, 1920, 40);
+                            simGeo.MonitorDpiScaleX = 1.0;
+                            simGeo.MonitorDpiScaleY = 1.0;
+
+                            FolderAnchorInfo anchor = new FolderAnchorInfo
+                            {
+                                FolderId = folders[0].Id,
+                                FolderName = folders[0].FolderName,
+                                ButtonScreenBoundsPx = new Rect(300, 1040, 40, 40),
+                                ButtonBoundsDip = new Rect(300, 1040, 40, 40),
+                                TaskbarBoundsPx = simGeo.TaskbarRectPx,
+                                MonitorBoundsPx = simGeo.MonitorRectPx,
+                                MonitorWorkAreaPx = simGeo.WorkAreaRectPx,
+                                TaskbarEdge = TaskbarEdge.Bottom,
+                                DpiScaleX = 1.0,
+                                DpiScaleY = 1.0
+                            };
+
+                            panelHost.ToggleFolder(folders[0], anchor);
+                            PumpDispatcher(wpfApp.Dispatcher);
+                            FolderPopupWindow popup = panelHost.PopupWindowForTest;
+                            Assert(panelHost.IsPanelVisible && popup.IsVisible, "Folder popup should be visible.");
+
+                            NativeMethods.RECT rc;
+                            Assert(NativeMethods.GetWindowRect(popup.WindowHandle, out rc), "GetWindowRect failed.");
+                            int centerX = (rc.Left + rc.Right) / 2;
+                            int centerY = (rc.Top + rc.Bottom) / 2;
+
+                            // Click inside popup -> must NOT dismiss
+                            Assert(!popup.SimulateOutsideClickForTest(centerX, centerY), "Inside click must not trigger outside dismissal.");
+                            Assert(panelHost.IsPanelVisible, "Panel should remain visible after inside click.");
+
+                            // Modal dialog open -> outside click suppressed
+                            panelHost.BeginModalOperation();
+                            Assert(!popup.SimulateOutsideClickForTest(10, 10), "Outside click must be suppressed while modal dialog is active.");
+                            panelHost.EndModalOperation();
+                            PumpDispatcher(wpfApp.Dispatcher);
+
+                            // Click outside popup -> must dismiss even without Deactivated
+                            Assert(popup.SimulateOutsideClickForTest(10, 10), "Outside click should trigger dismissal.");
+                            Stopwatch closeSw = Stopwatch.StartNew();
+                            while (popup.IsVisible && closeSw.ElapsedMilliseconds < 600)
+                            {
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Thread.Sleep(15);
+                            }
+                            Assert(!panelHost.IsPanelVisible && !popup.IsVisible, "Popup must be closed after outside click.");
+
+                            // Test root overview outside click dismissal
+                            panelHost.ToggleRootOverviewAtCursor(folders, new Point(450, 350), monInfo);
+                            PumpDispatcher(wpfApp.Dispatcher);
+                            Assert(panelHost.IsRootOverviewVisible && popup.IsVisible, "Root overview should open.");
+                            Assert(popup.SimulateOutsideClickForTest(5, 5), "Outside click should dismiss root overview.");
+                            closeSw.Restart();
+                            while (popup.IsVisible && closeSw.ElapsedMilliseconds < 600)
+                            {
+                                PumpDispatcher(wpfApp.Dispatcher);
+                                Thread.Sleep(15);
+                            }
+                            Assert(!panelHost.IsPanelVisible && !popup.IsVisible, "Root overview must close on outside click.");
+                        }
+                    });
+
+                    RunTest("5. Alt+Q reopen at new cursor position during fade-out jumps directly without stale Position A flash", delegate
+                    {
+                        RecordingLauncher launcher = new RecordingLauncher();
+                        using (FolderPanelHost panelHost = new FolderPanelHost(launcher))
+                        {
+                            MonitorDisplayInfo monInfo = new MonitorDisplayInfo
+                            {
+                                MonitorRectPx = new Rect(0, 0, 1920, 1080),
+                                WorkAreaRectPx = new Rect(0, 0, 1920, 1040),
+                                DpiScaleX = 1.0,
+                                DpiScaleY = 1.0
+                            };
+
+                            // Open at Position A (300, 300)
+                            panelHost.ToggleRootOverviewAtCursor(folders, new Point(300, 300), monInfo);
+                            PumpDispatcher(wpfApp.Dispatcher);
+                            FolderPopupWindow popup = panelHost.PopupWindowForTest;
+                            Point posA = popup.LastComputedPositionPxForTest;
+                            Assert(posA.X >= 300, "Position A should open to the right of (300,300).");
+
+                            // Start closing (fade-out animation active) and immediately reopen at Position B (1700, 800)
+                            panelHost.ToggleRootOverviewAtCursor(folders, new Point(300, 300), monInfo);
+                            Assert(!panelHost.IsPanelVisible, "First toggle off should mark panel hidden.");
+
+                            panelHost.ToggleRootOverviewAtCursor(folders, new Point(1700, 800), monInfo);
+                            PumpDispatcher(wpfApp.Dispatcher);
+
+                            Assert(panelHost.IsPanelVisible && panelHost.IsRootOverviewVisible && popup.IsVisible,
+                                "Reopening during fade-out at Position B must leave overview open and visible.");
+
+                            Point posB = popup.LastComputedPositionPxForTest;
+                            Assert(posB.X > posA.X + 400, "Position B should reflect new cursor region, not stale Position A.");
+
+                            NativeMethods.RECT rcB;
+                            Assert(NativeMethods.GetWindowRect(popup.WindowHandle, out rcB), "GetWindowRect failed at Position B.");
+                            Assert(Math.Abs(rcB.Left - posB.X) <= 4.0 && Math.Abs(rcB.Top - posB.Y) <= 4.0,
+                                string.Format("Win32 window rect ({0},{1}) mismatch with computed Position B ({2},{3}).",
+                                    rcB.Left, rcB.Top, posB.X, posB.Y));
                         }
                     });
                 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -78,6 +79,9 @@ namespace TaskbarFolders.Panel.UI
         private bool _suppressDeactivate;
         private bool _isContextMenuOpen;
         private int _modalDialogDepth;
+        private IntPtr _mouseHookHandle = IntPtr.Zero;
+        private NativeMethods.LowLevelMouseProc _mouseHookCallback;
+        private bool _isHiding;
 
         private Point _dragStartPoint;
         private string _dragSourceFileName;
@@ -117,6 +121,7 @@ namespace TaskbarFolders.Panel.UI
             AllowsTransparency = true;
             Background = Brushes.Transparent;
             ShowInTaskbar = false;
+            WindowStartupLocation = WindowStartupLocation.Manual;
             Topmost = true;
             Focusable = true;
             AllowDrop = true;
@@ -548,6 +553,7 @@ namespace TaskbarFolders.Panel.UI
 
         protected override void OnClosed(EventArgs e)
         {
+            StopOutsideClickHook();
             if (_hwndSource != null)
             {
                 _hwndSource.RemoveHook(WndProc);
@@ -603,8 +609,8 @@ namespace TaskbarFolders.Panel.UI
             }
             if (IsVisible)
             {
-                Activate();
-                Focus();
+                BringToForegroundSafe();
+                StartOutsideClickHook();
             }
         }
 
@@ -613,6 +619,11 @@ namespace TaskbarFolders.Panel.UI
             if (folder == null)
             {
                 return;
+            }
+
+            if (_isHiding || (IsVisible && _isCursorAnchored))
+            {
+                HideImmediate();
             }
 
             _suppressDeactivate = true;
@@ -661,16 +672,17 @@ namespace TaskbarFolders.Panel.UI
 
                 if (!wasVisible)
                 {
+                    ApplyPosition(true);
                     Show();
                 }
 
                 UpdateLayout();
-                ApplyPosition();
+                ApplyPosition(false);
                 ApplyBackdrop();
                 _scrollViewer.ScrollToTop();
 
-                Activate();
-                Focus();
+                BringToForegroundSafe();
+                StartOutsideClickHook();
 
                 if (_enableAnimation && !wasVisible)
                 {
@@ -706,6 +718,11 @@ namespace TaskbarFolders.Panel.UI
 
         public void ShowRootOverview(IList<FolderSnapshot> folders, Point cursorPx, MonitorDisplayInfo monitorInfo)
         {
+            if (_isHiding || (IsVisible && !_isCursorAnchored))
+            {
+                HideImmediate();
+            }
+
             _suppressDeactivate = true;
             try
             {
@@ -729,35 +746,25 @@ namespace TaskbarFolders.Panel.UI
                 PopulateFolders(folders);
 
                 _panelBorder.RenderTransformOrigin = new Point(0.0, 0.0);
-                if (_enableAnimation && !wasVisible)
-                {
-                    _panelBorder.Opacity = 0.0;
-                    _scaleTransform.ScaleX = 0.96;
-                    _scaleTransform.ScaleY = 0.96;
-                    _translateTransform.X = 0.0;
-                    _translateTransform.Y = 0.0;
-                }
-                else
-                {
-                    _panelBorder.Opacity = 1.0;
-                    _scaleTransform.ScaleX = 1.0;
-                    _scaleTransform.ScaleY = 1.0;
-                    _translateTransform.X = 0.0;
-                    _translateTransform.Y = 0.0;
-                }
+                _panelBorder.Opacity = (_enableAnimation && !wasVisible) ? 0.0 : 1.0;
+                _scaleTransform.ScaleX = 1.0;
+                _scaleTransform.ScaleY = 1.0;
+                _translateTransform.X = 0.0;
+                _translateTransform.Y = 0.0;
 
                 if (!wasVisible)
                 {
+                    ApplyPosition(true);
                     Show();
                 }
 
                 UpdateLayout();
-                ApplyPosition();
+                ApplyPosition(false);
                 ApplyBackdrop();
                 _scrollViewer.ScrollToTop();
 
-                Activate();
-                Focus();
+                BringToForegroundSafe();
+                StartOutsideClickHook();
 
                 if (_enableAnimation && !wasVisible)
                 {
@@ -775,6 +782,11 @@ namespace TaskbarFolders.Panel.UI
             if (folder == null)
             {
                 return;
+            }
+
+            if (_isHiding)
+            {
+                HideImmediate();
             }
 
             _suppressDeactivate = true;
@@ -809,16 +821,17 @@ namespace TaskbarFolders.Panel.UI
 
                 if (!wasVisible)
                 {
+                    ApplyPosition(true);
                     Show();
                 }
 
                 UpdateLayout();
-                ApplyPosition();
+                ApplyPosition(false);
                 ApplyBackdrop();
                 _scrollViewer.ScrollToTop();
 
-                Activate();
-                Focus();
+                BringToForegroundSafe();
+                StartOutsideClickHook();
             }
             finally
             {
@@ -842,7 +855,9 @@ namespace TaskbarFolders.Panel.UI
 
         public void HideImmediate()
         {
+            StopOutsideClickHook();
             _isContextMenuOpen = false;
+            _isHiding = false;
             _animationGeneration++;
             CancelActiveAnimations();
             _panelBorder.Opacity = 1.0;
@@ -867,15 +882,18 @@ namespace TaskbarFolders.Panel.UI
 
         public void HidePanel()
         {
+            StopOutsideClickHook();
             _isContextMenuOpen = false;
             if (!IsVisible)
             {
+                _isHiding = false;
                 _animationGeneration++;
                 return;
             }
 
             if (!_enableAnimation)
             {
+                _isHiding = false;
                 _animationGeneration++;
                 CancelActiveAnimations();
                 _panelBorder.Opacity = 1.0;
@@ -891,6 +909,7 @@ namespace TaskbarFolders.Panel.UI
                 return;
             }
 
+            _isHiding = true;
             int gen = ++_animationGeneration;
             CancelActiveAnimations();
 
@@ -902,6 +921,7 @@ namespace TaskbarFolders.Panel.UI
                 {
                     return;
                 }
+                _isHiding = false;
                 _suppressDeactivate = true;
                 try
                 {
@@ -1086,6 +1106,16 @@ namespace TaskbarFolders.Panel.UI
         public void SimulateDeactivatedForTest()
         {
             OnWindowDeactivated(this, EventArgs.Empty);
+        }
+
+        public bool SimulateOutsideClickForTest(int screenPxX, int screenPxY)
+        {
+            if (!ShouldDismissForScreenClickPx(screenPxX, screenPxY))
+            {
+                return false;
+            }
+            DismissFromOutsideClick();
+            return true;
         }
 
         private void PopulateFolders(IList<FolderSnapshot> folders)
@@ -1705,13 +1735,33 @@ namespace TaskbarFolders.Panel.UI
 
         private void ApplyPosition()
         {
+            ApplyPosition(false);
+        }
+
+        private void ApplyPosition(bool measureFreshContent)
+        {
             double dpiX = ResolveTargetDpiX();
             double dpiY = ResolveTargetDpiY();
             _currentDpiScaleX = dpiX;
             _currentDpiScaleY = dpiY;
 
-            double panelW = ActualWidth > 1.0 ? ActualWidth : DesiredSize.Width;
-            double panelH = ActualHeight > 1.0 ? ActualHeight : DesiredSize.Height;
+            double panelW = ActualWidth;
+            double panelH = ActualHeight;
+
+            if (measureFreshContent || !IsVisible || panelW <= 1.0 || panelH <= 1.0)
+            {
+                _panelBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                double desiredW = Math.Ceiling(_panelBorder.DesiredSize.Width);
+                double desiredH = Math.Ceiling(_panelBorder.DesiredSize.Height);
+                if (desiredW > 1.0)
+                {
+                    panelW = desiredW;
+                }
+                if (desiredH > 1.0)
+                {
+                    panelH = desiredH;
+                }
+            }
 
             if (panelW <= 1.0)
             {
@@ -1734,6 +1784,12 @@ namespace TaskbarFolders.Panel.UI
                     _currentGeometry);
             _lastComputedPositionPx = posPx;
 
+            if (!IsVisible)
+            {
+                Left = posPx.X / dpiX;
+                Top = posPx.Y / dpiY;
+            }
+
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
             {
@@ -1746,16 +1802,122 @@ namespace TaskbarFolders.Panel.UI
                     0,
                     NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOSIZE);
             }
-            else
+            else if (IsVisible)
             {
                 Left = posPx.X / dpiX;
                 Top = posPx.Y / dpiY;
             }
         }
 
+        private void BringToForegroundSafe()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                NativeMethods.BringWindowToTop(hwnd);
+                NativeMethods.SetForegroundWindow(hwnd);
+            }
+            Activate();
+            Focus();
+        }
+
+        private void StartOutsideClickHook()
+        {
+            if (_mouseHookHandle != IntPtr.Zero)
+            {
+                return;
+            }
+            _mouseHookCallback = OnLowLevelMouseEvent;
+            IntPtr hMod = NativeMethods.GetModuleHandle(null);
+            _mouseHookHandle = NativeMethods.SetWindowsHookEx(NativeMethods.WH_MOUSE_LL, _mouseHookCallback, hMod, 0);
+        }
+
+        private void StopOutsideClickHook()
+        {
+            if (_mouseHookHandle != IntPtr.Zero)
+            {
+                NativeMethods.UnhookWindowsHookEx(_mouseHookHandle);
+                _mouseHookHandle = IntPtr.Zero;
+            }
+        }
+
+        private IntPtr OnLowLevelMouseEvent(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            try
+            {
+                if (nCode >= 0)
+                {
+                    int msg = wParam.ToInt32();
+                    if (msg == NativeMethods.WM_LBUTTONDOWN ||
+                        msg == NativeMethods.WM_RBUTTONDOWN ||
+                        msg == NativeMethods.WM_MBUTTONDOWN ||
+                        msg == NativeMethods.WM_XBUTTONDOWN)
+                    {
+                        NativeMethods.MSLLHOOKSTRUCT info =
+                            (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
+                        if (ShouldDismissForScreenClickPx(info.pt.X, info.pt.Y))
+                        {
+                            Dispatcher.BeginInvoke(new Action(DismissFromOutsideClick));
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Never throw from a Win32 low-level mouse hook callback.
+            }
+            return NativeMethods.CallNextHookEx(_mouseHookHandle, nCode, wParam, lParam);
+        }
+
+        private bool ShouldDismissForScreenClickPx(int screenPxX, int screenPxY)
+        {
+            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
+            {
+                return false;
+            }
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            NativeMethods.RECT rc;
+            if (hwnd == IntPtr.Zero || !NativeMethods.GetWindowRect(hwnd, out rc))
+            {
+                return false;
+            }
+
+            Thickness margin = _panelBorder.Margin;
+            int padLeftPx = (int)Math.Round(margin.Left * _currentDpiScaleX);
+            int padTopPx = (int)Math.Round(margin.Top * _currentDpiScaleY);
+            int padRightPx = (int)Math.Round(margin.Right * _currentDpiScaleX);
+            int padBottomPx = (int)Math.Round(margin.Bottom * _currentDpiScaleY);
+
+            int visLeft = rc.Left + padLeftPx;
+            int visTop = rc.Top + padTopPx;
+            int visRight = rc.Right - padRightPx;
+            int visBottom = rc.Bottom - padBottomPx;
+
+            if (visRight <= visLeft || visBottom <= visTop)
+            {
+                visLeft = rc.Left;
+                visTop = rc.Top;
+                visRight = rc.Right;
+                visBottom = rc.Bottom;
+            }
+
+            return screenPxX < visLeft || screenPxX >= visRight || screenPxY < visTop || screenPxY >= visBottom;
+        }
+
+        private void DismissFromOutsideClick()
+        {
+            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
+            {
+                return;
+            }
+            HidePanel();
+            RaiseClosed();
+        }
+
         private void OnWindowDeactivated(object sender, EventArgs e)
         {
-            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible)
+            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
             {
                 return;
             }
@@ -2153,9 +2315,6 @@ namespace TaskbarFolders.Panel.UI
             QuadraticEase ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
 
             DoubleAnimation opacityAnim = new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease };
-            DoubleAnimation scaleXAnim = new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = ease };
-            DoubleAnimation scaleYAnim = new DoubleAnimation(0.96, 1.0, dur) { EasingFunction = ease };
-
             opacityAnim.Completed += delegate
             {
                 if (_animationGeneration == gen)
@@ -2166,8 +2325,6 @@ namespace TaskbarFolders.Panel.UI
             };
 
             _panelBorder.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
-            _scaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim);
-            _scaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
         }
 
         private void RunOpenAnimation(TaskbarEdge edge)

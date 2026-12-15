@@ -109,6 +109,9 @@ namespace TaskbarFolders.App
                     IntPtr hwnd = NativeMethods.FindWindow(null, NativeMethods.HostWindowTitle);
                     if (hwnd != IntPtr.Zero && NativeMethods.IsWindow(hwnd))
                     {
+                        uint targetPid;
+                        NativeMethods.GetWindowThreadProcessId(hwnd, out targetPid);
+                        NativeMethods.AllowSetForegroundWindow(targetPid != 0 ? (int)targetPid : NativeMethods.ASFW_ANY);
                         NativeMethods.SendMessage(hwnd, NativeMethods.WM_COPYDATA, IntPtr.Zero, ref cds);
                         AppLogger.Info(string.Format(
                             "Sent WM_COPYDATA open-folder '{0}' @({1},{2}) to HWND=0x{3:X}.",
