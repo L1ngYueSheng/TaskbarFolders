@@ -30,7 +30,9 @@ function Invoke-CscProject {
         [string[]]$References,
         [string[]]$ExtraArgs
     )
-    $csFiles = Get-ChildItem -Path $SourceDir -Filter "*.cs" -Recurse | ForEach-Object { $_.FullName }
+    $csFiles = Get-ChildItem -Path $SourceDir -Filter "*.cs" -Recurse |
+        Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
+        ForEach-Object { $_.FullName }
     if ($csFiles.Count -eq 0) {
         throw "No C# source files found under $SourceDir"
     }

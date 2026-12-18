@@ -191,6 +191,10 @@ namespace TaskbarFolders.Data.Services
                 {
                     Directory.CreateDirectory(_rootFolder);
                 }
+                if (_initialized && _watcher == null)
+                {
+                    StartWatcherLocked();
+                }
 
                 bool reconcileChanged = ReconcileLocked();
                 List<FolderSnapshot> nextSnapshots = BuildSnapshotsLocked();
@@ -301,6 +305,10 @@ namespace TaskbarFolders.Data.Services
                 if (!Directory.Exists(_rootFolder))
                 {
                     Directory.CreateDirectory(_rootFolder);
+                }
+                if (_initialized && _watcher == null)
+                {
+                    StartWatcherLocked();
                 }
 
                 if (rootChanged)
@@ -761,7 +769,15 @@ namespace TaskbarFolders.Data.Services
             {
                 return _defaultRootFolder;
             }
-            return Path.GetFullPath(configuredRoot.Trim());
+            try
+            {
+                return Path.GetFullPath(configuredRoot.Trim());
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Invalid configured rootFolder '" + configuredRoot + "'; falling back to default. " + ex.Message);
+                return _defaultRootFolder;
+            }
         }
 
         private bool ReconcileLocked()
@@ -1062,9 +1078,10 @@ namespace TaskbarFolders.Data.Services
                 return;
             }
 
+            FileSystemWatcher watcher = null;
             try
             {
-                FileSystemWatcher watcher = new FileSystemWatcher(_rootFolder);
+                watcher = new FileSystemWatcher(_rootFolder);
                 watcher.IncludeSubdirectories = true;
                 watcher.InternalBufferSize = 32768;
                 watcher.NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName | NotifyFilters.LastWrite;
@@ -1080,6 +1097,7 @@ namespace TaskbarFolders.Data.Services
             }
             catch (Exception ex)
             {
+                DisposeWatcherInstance(watcher);
                 AppLogger.Error("Failed to start FileSystemWatcher on " + _rootFolder, ex);
             }
         }
@@ -1162,6 +1180,11 @@ namespace TaskbarFolders.Data.Services
 
                     string oldName = oldParts[0];
                     string newName = newParts[0];
+                    if (oldName.StartsWith(".tf_rename_", StringComparison.OrdinalIgnoreCase) ||
+                        newName.StartsWith(".tf_rename_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
                     for (int i = 0; i < _config.Folders.Count; i++)
                     {
                         if (string.Equals(_config.Folders[i].FolderName, oldName, StringComparison.OrdinalIgnoreCase))
@@ -1241,7 +1264,7 @@ namespace TaskbarFolders.Data.Services
             FileSystemWatcher oldWatcher = null;
             lock (_syncLock)
             {
-                if (_disposed || !_initialized)
+                if (_disposed || !_initialized || !ReferenceEquals(sender, _watcher))
                 {
                     return;
                 }

@@ -73,6 +73,7 @@ namespace TaskbarFolders.Panel.UI
         private bool _isAcrylicActive;
         private bool _forceAcrylicUnavailableForTest;
         private int _animationGeneration;
+        private int _showGeneration;
         private int _currentColumns = 4;
         private int _selectedIndex = -1;
         private int _pressedIndex = -1;
@@ -646,6 +647,7 @@ namespace TaskbarFolders.Panel.UI
             _suppressDeactivate = true;
             try
             {
+                _showGeneration++;
                 _animationGeneration++;
                 CancelActiveAnimations();
 
@@ -752,6 +754,7 @@ namespace TaskbarFolders.Panel.UI
             _suppressDeactivate = true;
             try
             {
+                _showGeneration++;
                 _animationGeneration++;
                 CancelActiveAnimations();
 
@@ -823,6 +826,7 @@ namespace TaskbarFolders.Panel.UI
             _suppressDeactivate = true;
             try
             {
+                _showGeneration++;
                 _animationGeneration++;
                 CancelActiveAnimations();
 
@@ -1152,7 +1156,7 @@ namespace TaskbarFolders.Panel.UI
             {
                 return false;
             }
-            DismissFromOutsideClick();
+            DismissFromOutsideClick(_showGeneration);
             return true;
         }
 
@@ -2042,7 +2046,8 @@ namespace TaskbarFolders.Panel.UI
                             (NativeMethods.MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(NativeMethods.MSLLHOOKSTRUCT));
                         if (ShouldDismissForScreenClickPx(info.pt.X, info.pt.Y))
                         {
-                            Dispatcher.BeginInvoke(new Action(DismissFromOutsideClick));
+                            int expectedGen = _showGeneration;
+                            Dispatcher.BeginInvoke(new Action(delegate { DismissFromOutsideClick(expectedGen); }));
                         }
                     }
                 }
@@ -2056,7 +2061,7 @@ namespace TaskbarFolders.Panel.UI
 
         private bool ShouldDismissForScreenClickPx(int screenPxX, int screenPxY)
         {
-            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
+            if (_suppressDeactivate || _isDraggingTile || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
             {
                 return false;
             }
@@ -2090,9 +2095,9 @@ namespace TaskbarFolders.Panel.UI
             return screenPxX < visLeft || screenPxX >= visRight || screenPxY < visTop || screenPxY >= visBottom;
         }
 
-        private void DismissFromOutsideClick()
+        private void DismissFromOutsideClick(int expectedGeneration)
         {
-            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
+            if (expectedGeneration != _showGeneration || _suppressDeactivate || _isDraggingTile || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
             {
                 return;
             }
@@ -2102,7 +2107,7 @@ namespace TaskbarFolders.Panel.UI
 
         private void OnWindowDeactivated(object sender, EventArgs e)
         {
-            if (_suppressDeactivate || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
+            if (_suppressDeactivate || _isDraggingTile || _isContextMenuOpen || _modalDialogDepth > 0 || !IsVisible || _isHiding)
             {
                 return;
             }

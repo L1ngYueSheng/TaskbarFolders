@@ -622,7 +622,7 @@ namespace TaskbarFolders.Panel
                 return;
             }
 
-            if (_navigationStack.Count > 1)
+            while (_navigationStack.Count > 1)
             {
                 _navigationStack.RemoveAt(_navigationStack.Count - 1);
                 string parentId = _navigationStack[_navigationStack.Count - 1];
@@ -642,6 +642,7 @@ namespace TaskbarFolders.Panel
             _navigationStack.Clear();
             if (!_isCursorFlowActive)
             {
+                Hide();
                 return;
             }
             _currentTopLevelFolder = null;

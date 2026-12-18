@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Web.Script.Serialization;
 using TaskbarFolders.Data.Diagnostics;
 using TaskbarFolders.Data.Models;
@@ -49,12 +51,22 @@ namespace TaskbarFolders.Data.Storage
 
             try
             {
-                string json = File.ReadAllText(_configFilePath, Encoding.UTF8);
+                string json = ReadAllTextWithRetry(_configFilePath);
                 if (string.IsNullOrEmpty(json) || json.Trim().Length == 0)
                 {
                     throw new InvalidDataException("Configuration file is empty.");
                 }
                 return ParseAndNormalize(json);
+            }
+            catch (IOException ex)
+            {
+                AppLogger.Error("I/O error loading folders.json (keeping original untouched): " + _configFilePath, ex);
+                throw;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                AppLogger.Error("Access denied loading folders.json (keeping original untouched): " + _configFilePath, ex);
+                throw;
             }
             catch (Exception ex)
             {
@@ -66,7 +78,7 @@ namespace TaskbarFolders.Data.Storage
                 {
                     try
                     {
-                        string bakJson = File.ReadAllText(backupPath, Encoding.UTF8);
+                        string bakJson = ReadAllTextWithRetry(backupPath);
                         FoldersConfig recovered = ParseAndNormalize(bakJson);
                         AppLogger.Warn("Recovered configuration from backup file: " + backupPath);
                         return recovered;
@@ -78,6 +90,30 @@ namespace TaskbarFolders.Data.Storage
                 }
 
                 return new FoldersConfig();
+            }
+        }
+
+        private static string ReadAllTextWithRetry(string path)
+        {
+            const int maxAttempts = 3;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (StreamReader reader = new StreamReader(fs, Encoding.UTF8, true))
+                    {
+                        return reader.ReadToEnd();
+                    }
+                }
+                catch (IOException)
+                {
+                    if (attempt >= maxAttempts)
+                    {
+                        throw;
+                    }
+                    Thread.Sleep(50);
+                }
             }
         }
 
@@ -210,6 +246,7 @@ namespace TaskbarFolders.Data.Storage
                 if (rawFolders != null)
                 {
                     HashSet<string> seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    HashSet<string> seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < rawFolders.Count; i++)
                     {
                         IDictionary<string, object> itemDict = rawFolders[i] as IDictionary<string, object>;
@@ -241,9 +278,32 @@ namespace TaskbarFolders.Data.Storage
                         if (TryGetValueIgnoreCase(itemDict, "id", out idObj))
                         {
                             string idStr = idObj as string;
-                            if (!string.IsNullOrEmpty(idStr) && idStr.Trim().Length > 0)
+                            if (!string.IsNullOrEmpty(idStr))
                             {
-                                item.Id = idStr.Trim();
+                                string trimmedId = idStr.Trim();
+                                if (Regex.IsMatch(trimmedId, "^[A-Za-z0-9_-]{1,64}$") && seenIds.Add(trimmedId))
+                                {
+                                    item.Id = trimmedId;
+                                }
+                                else
+                                {
+                                    AppLogger.Warn("Replacing invalid or duplicate id for folder '" + folderName + "'.");
+                                }
+                            }
+                        }
+                        while (string.IsNullOrEmpty(item.Id) || !seenIds.Contains(item.Id))
+                        {
+                            if (!string.IsNullOrEmpty(item.Id) &&
+                                Regex.IsMatch(item.Id, "^[A-Za-z0-9_-]{1,64}$") &&
+                                seenIds.Add(item.Id))
+                            {
+                                break;
+                            }
+                            string freshId = Guid.NewGuid().ToString("N");
+                            if (seenIds.Add(freshId))
+                            {
+                                item.Id = freshId;
+                                break;
                             }
                         }
 

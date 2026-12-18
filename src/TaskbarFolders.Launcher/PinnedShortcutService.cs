@@ -281,6 +281,11 @@ namespace TaskbarFolders.Launcher
 
         private static string TryConvertPngToIcoCache(string pngPath, string shortcutDir, string folderId)
         {
+            if (string.IsNullOrEmpty(folderId) ||
+                !System.Text.RegularExpressions.Regex.IsMatch(folderId, "^[A-Za-z0-9_-]{1,64}$"))
+            {
+                return null;
+            }
             try
             {
                 byte[] pngBytes = File.ReadAllBytes(pngPath);
@@ -304,6 +309,11 @@ namespace TaskbarFolders.Launcher
                 }
 
                 string outIco = Path.Combine(iconsDir, folderId + ".ico");
+                string fullIconsDir = Path.GetFullPath(iconsDir).TrimEnd('\\') + "\\";
+                if (!Path.GetFullPath(outIco).StartsWith(fullIconsDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
                 using (MemoryStream ms = new MemoryStream(22 + pngBytes.Length))
                 {
                     ms.WriteByte(0); ms.WriteByte(0); // Reserved

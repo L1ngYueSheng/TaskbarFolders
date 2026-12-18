@@ -52,11 +52,11 @@ def sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def ensure_dist_package() -> None:
-    """Ensure portable ZIP and SHA256SUMS.txt exist by running package.ps1 if missing."""
-    if os.path.isfile(DIST_ZIP) and os.path.isfile(DIST_SHA):
+def ensure_dist_package(skip_build: bool = False) -> None:
+    """Build portable ZIP and SHA256SUMS.txt via package.ps1 unless skipped."""
+    if skip_build and os.path.isfile(DIST_ZIP) and os.path.isfile(DIST_SHA):
         return
-    print("未检测到 dist 产物，正在运行 package.ps1...")
+    print("正在运行 package.ps1 生成最新便携包...")
     res = subprocess.run(
         ["powershell", "-ExecutionPolicy", "Bypass", "-File", PACKAGE_PS1],
         cwd=PROJ,
@@ -85,13 +85,17 @@ def create_source_zip(src_zip: str) -> int:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    ver = argv[0].lstrip("vV") if argv else DEFAULT_VERSION
+    skip_build = "--skip-build" in argv
+    pos_args = [a for a in argv if a != "--skip-build"]
+    ver = pos_args[0].lstrip("vV") if pos_args else DEFAULT_VERSION
+    if not ver or "/" in ver or "\\" in ver or ".." in ver:
+        raise SystemExit(f"!! 非法版本号：{ver}")
 
     for req in (DOC, README, LICENSE_FILE, PACKAGE_PS1):
         if not os.path.isfile(req):
             raise SystemExit(f"!! 缺少必需文件：{req}")
 
-    ensure_dist_package()
+    ensure_dist_package(skip_build=skip_build)
 
     out_dir = os.path.join(BASE, f"v{ver}")
     os.makedirs(out_dir, exist_ok=True)

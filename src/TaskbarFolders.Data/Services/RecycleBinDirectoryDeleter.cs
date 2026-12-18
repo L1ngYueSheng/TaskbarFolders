@@ -16,6 +16,7 @@ namespace TaskbarFolders.Data.Services
         private const ushort FOF_NOCONFIRMATION = 0x0010;
         private const ushort FOF_ALLOWUNDO = 0x0040;
         private const ushort FOF_NOERRORUI = 0x0400;
+        private const ushort FOF_WANTNUKEWARNING = 0x4000;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct SHFILEOPSTRUCT
@@ -43,6 +44,11 @@ namespace TaskbarFolders.Data.Services
             }
 
             string normalized = Path.GetFullPath(fullPath).TrimEnd('\\');
+            if (normalized.Length <= 3 || normalized.Length >= 260 ||
+                normalized.IndexOf('*') >= 0 || normalized.IndexOf('?') >= 0)
+            {
+                return FolderOperationResult.Fail("目录路径不受支持或过长。");
+            }
             if (!Directory.Exists(normalized))
             {
                 return FolderOperationResult.Ok(null);
@@ -59,7 +65,7 @@ namespace TaskbarFolders.Data.Services
                 op.wFunc = FO_DELETE;
                 op.pFrom = pFrom;
                 op.pTo = IntPtr.Zero;
-                op.fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI);
+                op.fFlags = (ushort)(FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING);
                 op.fAnyOperationsAborted = false;
                 op.hNameMappings = IntPtr.Zero;
                 op.lpszProgressTitle = null;

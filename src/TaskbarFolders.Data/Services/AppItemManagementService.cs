@@ -169,7 +169,16 @@ namespace TaskbarFolders.Data.Services
                 return ItemOperationResult.Fail(validationError.Replace("文件夹名称", "应用名称"));
             }
 
-            string oldPath = Path.Combine(folder.FullPath, oldFileName);
+            if (!IsSafeBareFileName(oldFileName))
+            {
+                return ItemOperationResult.Fail("应用文件名无效。");
+            }
+            string oldPath = Path.GetFullPath(Path.Combine(folder.FullPath, oldFileName));
+            string folderPrefix = EnsureTrailingSeparator(Path.GetFullPath(folder.FullPath));
+            if (!oldPath.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return ItemOperationResult.Fail("拒绝重命名文件夹之外的文件。");
+            }
             if (!File.Exists(oldPath))
             {
                 return ItemOperationResult.Fail("快捷方式文件不存在：" + oldFileName);
@@ -226,7 +235,7 @@ namespace TaskbarFolders.Data.Services
 
         public ItemOperationResult RemoveItem(string folderId, string fileName)
         {
-            if (string.IsNullOrEmpty(fileName))
+            if (!IsSafeBareFileName(fileName))
             {
                 return ItemOperationResult.Fail("应用文件名无效。");
             }
@@ -239,11 +248,11 @@ namespace TaskbarFolders.Data.Services
 
             try
             {
-                string rootPrefix = EnsureTrailingSeparator(Path.GetFullPath(_catalog.RootFolder));
+                string folderPrefix = EnsureTrailingSeparator(Path.GetFullPath(folder.FullPath));
                 string itemFull = Path.GetFullPath(Path.Combine(folder.FullPath, fileName));
-                if (!itemFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                if (!itemFull.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    return ItemOperationResult.Fail("拒绝删除根目录之外的文件。");
+                    return ItemOperationResult.Fail("拒绝删除目标文件夹之外的文件。");
                 }
 
                 if (File.Exists(itemFull))
@@ -292,6 +301,26 @@ namespace TaskbarFolders.Data.Services
             }
 
             return Path.Combine(folderPath, baseName + "_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ext);
+        }
+
+        private static bool IsSafeBareFileName(string name)
+        {
+            if (string.IsNullOrEmpty(name) ||
+                name.IndexOf('\\') >= 0 ||
+                name.IndexOf('/') >= 0 ||
+                name == "." ||
+                name == "..")
+            {
+                return false;
+            }
+            try
+            {
+                return string.Equals(Path.GetFileName(name), name, StringComparison.Ordinal);
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
         }
 
         private static string EnsureTrailingSeparator(string path)

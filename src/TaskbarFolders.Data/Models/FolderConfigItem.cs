@@ -51,6 +51,11 @@ namespace TaskbarFolders.Data.Models
                 }
             }
 
+            if (string.IsNullOrEmpty(pathPart) ||
+                pathPart.IndexOfAny(System.IO.Path.GetInvalidPathChars()) >= 0)
+            {
+                return false;
+            }
             string ext = System.IO.Path.GetExtension(pathPart);
             if (string.IsNullOrEmpty(ext))
             {

@@ -166,6 +166,8 @@ namespace TaskbarFolders.Shell.UI
                 return;
             }
 
+            EnsureButtonsBuilt();
+
             TaskbarGeometry geo = TaskbarGeometryHelper.QueryTaskbarGeometry();
             RepositionToTaskbar(geo);
             if (!IsVisible)
@@ -176,6 +178,22 @@ namespace TaskbarFolders.Shell.UI
             ApplyWindowPosition(geo);
             ApplyBackdrop();
             EnsureTopmost();
+        }
+
+        private void EnsureButtonsBuilt()
+        {
+            if (_buttonsPanel.Children.Count == _folders.Count)
+            {
+                return;
+            }
+            _buttonsById.Clear();
+            _buttonsPanel.Children.Clear();
+            for (int i = 0; i < _folders.Count; i++)
+            {
+                Button btn = BuildFolderButton(_folders[i]);
+                _buttonsById[_folders[i].Id] = btn;
+                _buttonsPanel.Children.Add(btn);
+            }
         }
 
         public bool IsAcrylicActiveForTest
@@ -309,6 +327,8 @@ namespace TaskbarFolders.Shell.UI
 
             if (_folders.Count > 0 && _barMode != ButtonBarMode.Hidden)
             {
+                EnsureButtonsBuilt();
+
                 TaskbarGeometry geo = TaskbarGeometryHelper.QueryTaskbarGeometry();
                 RepositionToTaskbar(geo);
                 if (!IsVisible)

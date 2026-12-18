@@ -67,7 +67,8 @@ foreach ($f in $runtimeFiles) {
 $zipHash = Get-FileHash -Path $zipPath -Algorithm SHA256
 $hashLines.Add(("{0}  TaskbarFolders-Portable-x64.zip" -f $zipHash.Hash))
 
-[System.IO.File]::WriteAllLines($shaPath, $hashLines.ToArray(), [System.Text.Encoding]::UTF8)
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllLines($shaPath, $hashLines.ToArray(), $utf8NoBom)
 
 $zipInfo = Get-Item $zipPath
 Write-Host ("Portable package created: {0} ({1:N2} KB)" -f $zipInfo.FullName, ($zipInfo.Length / 1024.0))

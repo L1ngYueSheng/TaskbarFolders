@@ -74,7 +74,9 @@ namespace TaskbarFolders.Data.Services
                 return false;
             }
 
-            if (ReservedDeviceNames.Contains(candidate))
+            int dotIdx = candidate.IndexOf('.');
+            string stem = dotIdx >= 0 ? candidate.Substring(0, dotIdx).TrimEnd() : candidate;
+            if (ReservedDeviceNames.Contains(stem))
             {
                 errorMessage = "“" + candidate + "”为系统保留名称，请更换其他名称。";
                 return false;
